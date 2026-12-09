@@ -3,6 +3,7 @@ export * from "./audience-list-audience.js";
 export * from "./automated-email-merge.js";
 export * from "./automated-email-render.js";
 export * from "./expedition-withdraw-token.js";
+export * from "./endurance-list-link.js";
 export * from "./ai-tell-normalization.js";
 export * from "./broadcast-activity-classifier.js";
 export * from "./broadcast-email-render.js";

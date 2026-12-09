@@ -46,6 +46,7 @@ import {
   type StandingListAudienceMember,
   type SmsBroadcastAudienceMember,
   type SmsBroadcastDropReason,
+  DEFAULT_ENDURANCE_SITE_URL,
 } from "@as-comms/domain";
 
 import type { UiError, UiResult, UiSuccess } from "@/src/server/ui-result";
@@ -2099,6 +2100,8 @@ export async function loadComposePreviewAction(input: {
         projectName: sample?.frozenProjectName ?? null,
         aliasEmail: sample?.frozenAliasEmail ?? null,
         viewInBrowserUrl: webVersionUrl,
+        // A preview never carries a working link: it would sign the sample contact up.
+        summerListUrl: `${DEFAULT_ENDURANCE_SITE_URL}/lists/preview`,
       },
     );
 

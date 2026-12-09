@@ -40,6 +40,8 @@ import {
   renderBroadcastEmail,
   type SmsBroadcastAudienceMember,
   type SmsBroadcastDropReason,
+  buildEnduranceListLinkUrl,
+  readEnduranceListLinkConfig,
 } from "@as-comms/domain";
 import { tryNormalizePhoneE164 } from "@as-comms/domain/phone";
 import { createPostmarkClient } from "@as-comms/integrations";
@@ -1739,6 +1741,12 @@ export async function testSend(
         projectName: sample.frozenProjectName,
         aliasEmail: sample.frozenAliasEmail,
         viewInBrowserUrl: webVersionUrl,
+        // Signed for the test inbox, so the operator can try the real link.
+        summerListUrl: buildEnduranceListLinkUrl({
+          list: "wbp-summer",
+          email: parsed.recipientEmail,
+          config: readEnduranceListLinkConfig(process.env),
+        }),
       },
     );
 
