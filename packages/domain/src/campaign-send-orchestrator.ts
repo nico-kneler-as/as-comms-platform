@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import {
+  buildEnduranceListLinkUrl,
+  type EnduranceListLinkConfig,
+} from "./endurance-list-link.js";
 
 import type {
   AuditEvidenceRecord,
@@ -166,12 +170,18 @@ function normalizeReason(reason: string): string | null {
 function toMergeContext(
   member: AudienceMember,
   viewInBrowserUrl: string | null = null,
+  listLinkConfig: EnduranceListLinkConfig | null = null,
 ): MergeContext {
   return {
     firstName: member.frozenFirstName,
     projectName: member.frozenProjectName,
     aliasEmail: member.frozenAliasEmail,
     viewInBrowserUrl,
+    summerListUrl: buildEnduranceListLinkUrl({
+      list: "wbp-summer",
+      email: member.frozenEmail,
+      config: listLinkConfig,
+    }),
   };
 }
 
@@ -477,6 +487,8 @@ export function createCampaignSendOrchestrator(deps: {
   residenceStates?: ResidenceStateSource;
   exclusionFilter: ExclusionFilter;
   mergeRenderer: MergeRenderer;
+  /** Signs {{summerListLink}} per recipient (Endurance D-074); null or unset renders it empty. */
+  listLinkConfig?: EnduranceListLinkConfig | null;
   postmarkClient: PostmarkClientLike;
   appUrl: string;
   broadcastMessageStream?: string;
@@ -919,7 +931,7 @@ export function createCampaignSendOrchestrator(deps: {
               bodyHtml: composed.bodyHtml,
               bodyText: composed.bodyText,
             },
-            toMergeContext(member, pageUrl),
+            toMergeContext(member, pageUrl, deps.listLinkConfig ?? null),
           );
 
           messages.push({

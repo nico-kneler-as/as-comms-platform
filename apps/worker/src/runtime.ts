@@ -37,6 +37,7 @@ import {
   createSubscriptionBoxAudienceResolver,
   resolveAudienceListForRun,
   resolveUploadedAudienceForRun,
+  readEnduranceListLinkConfig,
 } from "@as-comms/domain";
 import {
   capturePortHttpConfigSchema,
@@ -563,6 +564,7 @@ function buildCampaignSendDependencies(input: {
       residenceStates: input.campaigns.salesforceContactStates,
       exclusionFilter,
       mergeRenderer,
+      listLinkConfig: readEnduranceListLinkConfig(input.env),
       postmarkClient,
       appUrl,
       broadcastMessageStream,

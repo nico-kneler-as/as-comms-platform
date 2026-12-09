@@ -151,6 +151,11 @@ export const UNLAYER_OPTIONS = {
       value: "{{viewInBrowser}}",
       sample: "https://example.org/b/preview",
     },
+    summerListLink: {
+      name: "Whitebark Pine summer list link",
+      value: "{{summerListLink}}",
+      sample: "https://volunteer.adventurescientists.org/lists/preview",
+    },
   },
   features: {
     preview: false,

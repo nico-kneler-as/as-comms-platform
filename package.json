@@ -71,7 +71,8 @@
       "tinypool": "^2.1.2",
       "follow-redirects": "^1.16.2",
       "body-parser@2": "^2.4.0",
-      "next": "^15.5.28"
+      "next": "^15.5.28",
+      "cross-spawn@7": "^7.1.2"
     },
     "auditConfig": {
       "ignoreGhsas": [

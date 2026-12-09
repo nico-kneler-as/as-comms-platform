@@ -16,6 +16,7 @@ const supportedTokens = new Set<MergeToken>([
   "projectName",
   "aliasEmail",
   "viewInBrowser",
+  "summerListLink",
 ]);
 
 export interface MergeRenderer {
@@ -44,6 +45,8 @@ function readTokenValue(
       return context.aliasEmail;
     case "viewInBrowser":
       return context.viewInBrowserUrl;
+    case "summerListLink":
+      return context.summerListUrl ?? null;
     default:
       return null;
   }
@@ -129,7 +132,8 @@ export function createMergeRenderer(): MergeRenderer {
             continue;
           }
 
-          if (token === "viewInBrowser") {
+          // Built per recipient at send time, never part of the audience snapshot.
+          if (token === "viewInBrowser" || token === "summerListLink") {
             continue;
           }
 

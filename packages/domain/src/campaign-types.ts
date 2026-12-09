@@ -2,7 +2,8 @@ export type MergeToken =
   | "firstName"
   | "projectName"
   | "aliasEmail"
-  | "viewInBrowser";
+  | "viewInBrowser"
+  | "summerListLink";
 
 export interface AudienceMember {
   readonly contactId: string | null;
@@ -29,6 +30,8 @@ export interface MergeContext {
   readonly projectName: string | null;
   readonly aliasEmail: string | null;
   readonly viewInBrowserUrl: string | null;
+  /** The recipient's own Endurance link onto the Whitebark Pine summer list (Endurance D-074); null when not configured. */
+  readonly summerListUrl?: string | null;
 }
 
 export type MissingTokensByContact = Readonly<Record<string, readonly string[]>>;
