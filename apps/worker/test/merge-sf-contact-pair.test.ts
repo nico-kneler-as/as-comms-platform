@@ -863,7 +863,8 @@ describe("merge-sf-contact-pair", () => {
         internalNotes: 1,
         routingReviewQueue: 1,
         identityResolutionQueueRepointed: 2,
-        identityResolutionQueueToResolve: 2,
+        identityResolutionQueueToResolve: 0,
+        identityResolutionQueueToReplay: 2,
         canonicalEventAudienceDeleted: 1,
         canonicalEventAudienceRepointed: 1,
         contactIdentitiesDeleted: 1,
@@ -950,7 +951,7 @@ describe("merge-sf-contact-pair", () => {
     }
   });
 
-  it("executes the Salesforce merge, repoints platform rows, resolves identity cases, and preserves the Opened bucket for old inbound history", async () => {
+  it("executes the Salesforce merge, repoints platform rows, keeps held identity cases open, and preserves the Opened bucket for old inbound history", async () => {
     const context = await createTestStage1Context();
     const fetchStub = buildSalesforceFetchStub();
     const logger = createLogger();
@@ -980,7 +981,11 @@ describe("merge-sf-contact-pair", () => {
 
       expect(result.dryRun).toBe(false);
       expect(result.salesforceMergeStatus).toBe("merged");
-      expect(result.identityCasesResolved).toBe(2);
+      // Neither seeded case has an event, and neither is replay-eligible, so
+      // both stay open instead of being marked resolved with no message shown.
+      expect(result.identityCasesResolved).toBe(0);
+      expect(result.identityCasesReplayed).toBe(0);
+      expect(result.identityCasesLeftOpen).toBe(2);
       expect(fetchStub.state.soapMergeCalls).toBe(1);
 
       await expect(
@@ -1030,18 +1035,15 @@ describe("merge-sf-contact-pair", () => {
       ]);
 
       expect(resolvedCases[0]).toMatchObject({
-        status: "resolved",
+        status: "open",
         anchoredContactId: MASTER_LOCAL_ID,
         candidateContactIds: [MASTER_LOCAL_ID],
       });
       expect(resolvedCases[1]).toMatchObject({
-        status: "resolved",
+        status: "open",
         anchoredContactId: null,
         candidateContactIds: [MASTER_LOCAL_ID],
       });
-      expect(resolvedCases[0]?.explanation).toContain(
-        `merged Salesforce duplicate contact ${DUPLICATE_SF_ID} into ${MASTER_SF_ID} (ops merge-sf-contact-pair 2026-07-23)`,
-      );
 
       await expect(
         selectRows<
@@ -1224,7 +1226,8 @@ describe("merge-sf-contact-pair", () => {
       ).resolves.toMatchObject({
         contactId: MASTER_LOCAL_ID,
         bucket: "Opened",
-        hasUnresolved: false,
+        // The two held cases stay open, so the contact still flags them.
+        hasUnresolved: true,
         lastInboundAt: "2026-07-10T10:00:00.000Z",
         lastCanonicalEventId: "canonical-event:master-reply",
         lastEventType: "communication.email.outbound",
@@ -1276,6 +1279,7 @@ describe("merge-sf-contact-pair", () => {
         routingReviewQueue: 0,
         identityResolutionQueueRepointed: 0,
         identityResolutionQueueToResolve: 0,
+        identityResolutionQueueToReplay: 2,
         canonicalEventAudienceDeleted: 0,
         canonicalEventAudienceRepointed: 0,
         contactIdentitiesDeleted: 0,
@@ -1299,5 +1303,174 @@ describe("merge-sf-contact-pair", () => {
     } finally {
       await context.dispose();
     }
+  });
+  describe("held identity cases", () => {
+    const HELD_RECORD_ID = "gmail-held-after-duplicate";
+    const HELD_EVIDENCE_ID = `source-evidence:gmail:message:${HELD_RECORD_ID}`;
+    const HELD_CASE_ID = "identity-case:held-gmail";
+
+    async function seedDuplicatePairWithHeldGmailCase(
+      context: WorkerContext,
+    ): Promise<void> {
+      await seedContact(context, {
+        id: MASTER_LOCAL_ID,
+        salesforceContactId: MASTER_SF_ID,
+        displayName: "Master Contact",
+      });
+      await seedContact(context, {
+        id: DUPLICATE_LOCAL_ID,
+        salesforceContactId: DUPLICATE_SF_ID,
+        displayName: "Duplicate Contact",
+      });
+      await Promise.all([
+        context.repositories.contactIdentities.upsert({
+          id: "identity:master:email",
+          contactId: MASTER_LOCAL_ID,
+          kind: "email",
+          normalizedValue: "volunteer@example.org",
+          isPrimary: true,
+          source: "salesforce",
+          verifiedAt: "2026-07-01T08:00:00.000Z",
+        }),
+        context.repositories.contactIdentities.upsert({
+          id: "identity:duplicate:email",
+          contactId: DUPLICATE_LOCAL_ID,
+          kind: "email",
+          normalizedValue: "volunteer@example.org",
+          isPrimary: true,
+          source: "salesforce",
+          verifiedAt: "2026-07-01T08:00:00.000Z",
+        }),
+      ]);
+
+      // A reply captured while both contacts shared the email: held as a
+      // multi-candidate case, with no canonical event yet.
+      await context.repositories.sourceEvidence.append({
+        id: HELD_EVIDENCE_ID,
+        provider: "gmail",
+        providerRecordType: "message",
+        providerRecordId: HELD_RECORD_ID,
+        receivedAt: "2026-07-20T10:00:00.000Z",
+        occurredAt: "2026-07-20T10:00:00.000Z",
+        payloadRef: `capture://gmail/${HELD_RECORD_ID}`,
+        idempotencyKey: HELD_EVIDENCE_ID,
+        checksum: `checksum:${HELD_RECORD_ID}`,
+      });
+      await context.repositories.gmailMessageDetails.upsert({
+        sourceEvidenceId: HELD_EVIDENCE_ID,
+        providerRecordId: HELD_RECORD_ID,
+        gmailThreadId: `thread:${HELD_RECORD_ID}`,
+        rfc822MessageId: `<${HELD_RECORD_ID}@example.org>`,
+        direction: "inbound",
+        subject: "Re: Thanks for jumping in to test",
+        fromHeader: "Volunteer <volunteer@example.org>",
+        toHeader: "whitebarkpine@adventurescientists.org",
+        ccHeader: null,
+        fromEmails: [],
+        toEmails: [],
+        ccEmails: [],
+        bccEmails: [],
+        snippetClean: "Thanks for the heads up",
+        bodyTextPreview: "Thanks for the heads up",
+        capturedMailbox: "volunteers@adventurescientists.org",
+        projectInboxAlias: null,
+      });
+      await context.repositories.identityResolutionQueue.upsert({
+        id: HELD_CASE_ID,
+        sourceEvidenceId: HELD_EVIDENCE_ID,
+        candidateContactIds: [DUPLICATE_LOCAL_ID, MASTER_LOCAL_ID],
+        reasonCode: "identity_multi_candidate",
+        status: "open",
+        openedAt: "2026-07-20T10:00:00.000Z",
+        resolvedAt: null,
+        normalizedIdentityValues: [
+          "volunteer@example.org",
+          "whitebarkpine@adventurescientists.org",
+        ],
+        anchoredContactId: null,
+        explanation: "Multiple candidates before merge.",
+      });
+    }
+
+    it("replays a held Gmail case onto the master instead of only marking it resolved", async () => {
+      const context = await createTestStage1Context();
+      const fetchStub = buildSalesforceFetchStub();
+      const logger = createLogger();
+
+      try {
+        await seedDuplicatePairWithHeldGmailCase(context);
+
+        const result = await mergeSfContactPair({
+          db: context.db,
+          args: [
+            `--master=${MASTER_SF_ID}`,
+            `--duplicate=${DUPLICATE_SF_ID}`,
+            "--execute",
+          ],
+          env: buildEnv(),
+          logger: logger.logger,
+          fetchImplementation: fetchStub.fetchImplementation,
+          now: () => new Date(NOW),
+        });
+
+        expect(result.identityCasesReplayed).toBe(1);
+        expect(result.identityCasesLeftOpen).toBe(0);
+        expect(result.completedSteps).toContain("identity_cases_replayed");
+        await expect(
+          context.repositories.identityResolutionQueue.findById(HELD_CASE_ID),
+        ).resolves.toMatchObject({ status: "resolved" });
+
+        const events = await selectRows<
+          readonly { readonly contactId: string }[]
+        >(
+          context,
+          sql`
+            select contact_id as "contactId"
+            from canonical_event_ledger
+            where source_evidence_id = ${HELD_EVIDENCE_ID}
+          `,
+        );
+        expect(events).toEqual([{ contactId: MASTER_LOCAL_ID }]);
+        await expect(
+          context.repositories.contacts.findById(DUPLICATE_LOCAL_ID),
+        ).resolves.toBeNull();
+      } finally {
+        await context.dispose();
+      }
+    });
+
+    it("dry-run previews a pair already merged in Salesforce and writes nothing", async () => {
+      const context = await createTestStage1Context();
+      const fetchStub = buildSalesforceFetchStub();
+      fetchStub.state.duplicateMerged = true;
+      const logger = createLogger();
+
+      try {
+        await seedDuplicatePairWithHeldGmailCase(context);
+
+        const result = await mergeSfContactPair({
+          db: context.db,
+          args: [`--master=${MASTER_SF_ID}`, `--duplicate=${DUPLICATE_SF_ID}`],
+          env: buildEnv(),
+          logger: logger.logger,
+          fetchImplementation: fetchStub.fetchImplementation,
+          now: () => new Date(NOW),
+        });
+
+        expect(result.dryRun).toBe(true);
+        expect(result.salesforceMergeStatus).toBe("already_merged_to_master");
+        expect(result.platformCounts.identityResolutionQueueToReplay).toBe(1);
+        expect(result.platformCounts.identityResolutionQueueToResolve).toBe(0);
+        expect(fetchStub.state.soapMergeCalls).toBe(0);
+        await expect(
+          context.repositories.identityResolutionQueue.findById(HELD_CASE_ID),
+        ).resolves.toMatchObject({ status: "open" });
+        await expect(
+          context.repositories.contacts.findById(DUPLICATE_LOCAL_ID),
+        ).resolves.not.toBeNull();
+      } finally {
+        await context.dispose();
+      }
+    });
   });
 });
