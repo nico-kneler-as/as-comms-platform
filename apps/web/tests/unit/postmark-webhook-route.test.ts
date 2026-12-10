@@ -357,6 +357,24 @@ describe("Postmark webhook route handler", () => {
     expect(snapshots).toHaveLength(1);
     expect(snapshots[0]?.deliveryStatus).toBe("delivered");
     expect(snapshots[0]?.deliveredAt).not.toBeNull();
+
+    // The send shows in the contact's history, but never moves their Inbox row.
+    const timeline =
+      await runtime.context.repositories.timelineProjection.listByContactId(
+        "contact-postmark",
+      );
+    expect(timeline).toHaveLength(1);
+    expect(timeline[0]).toMatchObject({
+      eventType: "campaign.email.delivered",
+      channel: "campaign_email",
+      summary: "Campaign email delivered",
+      primaryProvider: "postmark",
+    });
+    await expect(
+      runtime.context.repositories.inboxProjection.findByContactId(
+        "contact-postmark",
+      ),
+    ).resolves.toBeNull();
   });
 
   it("processes a Bounce event into suppression_list + audience_snapshots", async () => {
@@ -977,5 +995,10 @@ describe("Postmark webhook route handler", () => {
     );
     expect(snapshots).toHaveLength(1);
     expect(snapshots[0]?.deliveryStatus).toBe("delivered");
+    await expect(
+      runtime.context.repositories.timelineProjection.listByContactId(
+        "contact-postmark",
+      ),
+    ).resolves.toHaveLength(1);
   });
 });

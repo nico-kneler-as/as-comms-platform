@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import {
+  campaignTimelineSummary,
   classifyBroadcastActivity,
   createStage1PersistenceService,
   type CanonicalEventRecord,
@@ -621,13 +622,23 @@ async function processEvent(
     }
 
     if (snapshot.contactId !== null) {
-      await persistence.persistCanonicalEvent(
+      const eventWrite = await persistence.persistCanonicalEvent(
         buildCanonicalEvent({
           event,
           sourceEvidenceId,
           contactId: snapshot.contactId,
         }),
       );
+
+      // Broadcast activity belongs in the contact's history (timeline only).
+      // It must never touch the Inbox row: D-063 and the campaigns bundle keep
+      // automated sends out of queue state.
+      if (eventWrite.outcome !== "conflict") {
+        await runtime.normalization.applyTimelineProjection({
+          canonicalEvent: eventWrite.record,
+          summary: campaignTimelineSummary(eventWrite.record.eventType),
+        });
+      }
     }
   } catch (error) {
     await runtime.campaigns.webhookDeadLetter.record({

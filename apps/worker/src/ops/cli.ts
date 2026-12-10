@@ -51,6 +51,7 @@ import { runDetectMboxDirectionMisclassificationCommand } from "./detect-mbox-di
 import { runApplyMboxDirectionBackfillCommand } from "./apply-mbox-direction-backfill.js";
 import { main as runMergeEmailOnlyIntoSfAnchoredCommand } from "./merge-email-only-into-sf-anchored.js";
 import { runMergeSfContactPairCommand } from "./merge-sf-contact-pair.js";
+import { runBackfillBroadcastTimelineCommand } from "./backfill-broadcast-timeline.js";
 import { runRecoverGmailDateWindowCommand } from "./recover-gmail-date-window.js";
 import { runRecoverGmailSpamWindowCommand } from "./recover-gmail-spam-window.js";
 import { runRecomputeAttachmentDecorationCommand } from "./recompute-attachment-decoration.js";
@@ -571,6 +572,9 @@ async function main(): Promise<void> {
     case "merge-sf-contact-pair":
       await runMergeSfContactPairCommand(rest, process.env);
       return;
+    case "backfill-broadcast-timeline":
+      await runBackfillBroadcastTimelineCommand(rest, process.env);
+      return;
     case "reconcile-identity-queue":
       await runReconcileIdentityQueue(rest);
       return;
@@ -591,7 +595,7 @@ async function main(): Promise<void> {
       return;
     default:
       throw new Error(
-        "Unknown Stage 1 ops command. Use one of: check-config, enqueue, import-gmail-mbox, inspect, backfill-salesforce-communication-details, backfill-membership-sf-ids, backfill-gmail-mbox-bodies, backfill-drive-attachments, backfill-content-fingerprint, backfill-garbled-message-bodies, re-extract-signed-envelope-bodies, backfill-mailchimp-campaign-body, mailchimp-capture-historical, cleanup-gmail-draft-events, cleanup-salesforce-owner-scope, detect-mbox-direction-misclassification, apply-mbox-direction-backfill, recover-orphan-gmail-details, recover-gmail-date-window, enqueue-integration-backfill-gmail, recover-gmail-spam-window, recompute-attachment-decoration, rebuild-inbox-projection-stuck-on-new, rebuild-inbox-projection-snippet-bias, backfill-canonical-event-audience, reprocess-pending-campaign-sends, dedup-historical-ledger, merge-email-only-into-sf-anchored, merge-sf-contact-pair, reconcile-identity-queue, reconcile-routing-review-queue, reclassify-sf-direction, reconcile-stale-canonical, reconcile-superseded-projections.",
+        "Unknown Stage 1 ops command. Use one of: check-config, enqueue, import-gmail-mbox, inspect, backfill-salesforce-communication-details, backfill-membership-sf-ids, backfill-gmail-mbox-bodies, backfill-drive-attachments, backfill-content-fingerprint, backfill-garbled-message-bodies, re-extract-signed-envelope-bodies, backfill-mailchimp-campaign-body, mailchimp-capture-historical, cleanup-gmail-draft-events, cleanup-salesforce-owner-scope, detect-mbox-direction-misclassification, apply-mbox-direction-backfill, recover-orphan-gmail-details, recover-gmail-date-window, enqueue-integration-backfill-gmail, recover-gmail-spam-window, recompute-attachment-decoration, rebuild-inbox-projection-stuck-on-new, rebuild-inbox-projection-snippet-bias, backfill-canonical-event-audience, reprocess-pending-campaign-sends, dedup-historical-ledger, merge-email-only-into-sf-anchored, merge-sf-contact-pair, backfill-broadcast-timeline, reconcile-identity-queue, reconcile-routing-review-queue, reclassify-sf-direction, reconcile-stale-canonical, reconcile-superseded-projections.",
       );
   }
 }
