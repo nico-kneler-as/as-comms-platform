@@ -135,6 +135,7 @@ function isSupportedReconcileCase(input: {
 async function loadOpenIdentityReconcileTargets(input: {
   readonly repositories: Stage1RepositoryBundle;
   readonly limit?: number;
+  readonly caseIds?: ReadonlySet<string>;
 }): Promise<{
   readonly targets: readonly ReconcileTarget[];
   readonly errors: readonly ReconcileError[];
@@ -147,7 +148,10 @@ async function loadOpenIdentityReconcileTargets(input: {
       "identity_multi_candidate"
     )
   ]);
-  const cases = [...missingAnchorCases, ...multiCandidateCases];
+  const cases = [...missingAnchorCases, ...multiCandidateCases].filter(
+    (caseRecord) =>
+      input.caseIds === undefined || input.caseIds.has(caseRecord.id)
+  );
   const dedupedCases = Array.from(
     new Map(cases.map((caseRecord) => [caseRecord.id, caseRecord] as const)).values()
   );
@@ -435,10 +439,61 @@ async function executeTarget(input: {
 export async function reconcileIdentityQueue(
   input: ReconcileIdentityQueueInput
 ): Promise<ReconcileReport> {
+  return runReconcile({
+    db: input.db,
+    repositories: input.repositories,
+    dryRun: input.dryRun,
+    ...(input.limit === undefined ? {} : { limit: input.limit }),
+    ...(input.logger === undefined ? {} : { logger: input.logger })
+  });
+}
+
+/**
+ * Replays only the given open identity cases from their stored evidence.
+ * Used after a contact merge collapses a multi-candidate case to one contact:
+ * the held message must become a real event, not just be marked resolved.
+ * Cases that are not replay-eligible, or that fail, stay open.
+ */
+export async function reconcileIdentityCasesByIds(input: {
+  readonly db: Stage1Database;
+  readonly repositories: Stage1RepositoryBundle;
+  readonly caseIds: readonly string[];
+  readonly dryRun: boolean;
+  readonly logger?: Pick<Console, "log">;
+}): Promise<ReconcileReport> {
+  if (input.caseIds.length === 0) {
+    return {
+      dryRun: input.dryRun,
+      scanned: 0,
+      resolved: 0,
+      created: 0,
+      skipped: 0,
+      errors: []
+    };
+  }
+
+  return runReconcile({
+    db: input.db,
+    repositories: input.repositories,
+    dryRun: input.dryRun,
+    caseIds: new Set(input.caseIds),
+    ...(input.logger === undefined ? {} : { logger: input.logger })
+  });
+}
+
+async function runReconcile(input: {
+  readonly db: Stage1Database;
+  readonly repositories: Stage1RepositoryBundle;
+  readonly dryRun: boolean;
+  readonly limit?: number;
+  readonly caseIds?: ReadonlySet<string>;
+  readonly logger?: Pick<Console, "log">;
+}): Promise<ReconcileReport> {
   const logger = input.logger ?? console;
   const initialTargets = await loadOpenIdentityReconcileTargets({
     repositories: input.repositories,
-    ...(input.limit === undefined ? {} : { limit: input.limit })
+    ...(input.limit === undefined ? {} : { limit: input.limit }),
+    ...(input.caseIds === undefined ? {} : { caseIds: input.caseIds })
   });
 
   if (!input.dryRun) {

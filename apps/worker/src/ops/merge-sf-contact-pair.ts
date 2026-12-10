@@ -21,6 +21,7 @@ import {
   readOptionalBooleanFlag,
   readRequiredFlag,
 } from "./helpers.js";
+import { reconcileIdentityCasesByIds } from "./reconcile-identity-queue.js";
 import { mergeSalesforceContactPairViaSoap } from "./salesforce-contact-merge-soap.js";
 
 interface Logger {
@@ -65,6 +66,7 @@ interface PlatformMutationCounts {
   readonly routingReviewQueue: number;
   readonly identityResolutionQueueRepointed: number;
   readonly identityResolutionQueueToResolve: number;
+  readonly identityResolutionQueueToReplay: number;
   readonly canonicalEventAudienceDeleted: number;
   readonly canonicalEventAudienceRepointed: number;
   readonly contactIdentitiesDeleted: number;
@@ -100,6 +102,7 @@ type SalesforceMergeStatus =
 type CompletedStep =
   | "salesforce_merge"
   | "platform_repoint"
+  | "identity_cases_replayed"
   | "identity_cases_resolved"
   | "inbox_flags_refreshed";
 
@@ -116,6 +119,8 @@ export interface MergeSfContactPairResult {
   readonly duplicateLocalRecord: LocalContactSummary | null;
   readonly platformCounts: PlatformMutationCounts;
   readonly identityCasesResolved: number;
+  readonly identityCasesReplayed: number;
+  readonly identityCasesLeftOpen: number;
   readonly inboxProjectionExistsAfterRefresh: boolean;
   readonly inboxProjectionChanged: boolean;
   readonly completedSteps: readonly CompletedStep[];
@@ -342,10 +347,11 @@ function buildIdentityResolutionExplanation(input: {
 }
 
 function sumPlatformCounts(counts: PlatformMutationCounts): number {
-  return (Object.keys(counts) as (keyof PlatformMutationCounts)[]).reduce(
-    (total, key) => total + counts[key],
-    0,
-  );
+  // Held cases are retried on every run; ones that still can't be replayed
+  // stay open by design, so they don't count as outstanding merge work.
+  return (Object.keys(counts) as (keyof PlatformMutationCounts)[])
+    .filter((key) => key !== "identityResolutionQueueToReplay")
+    .reduce((total, key) => total + counts[key], 0);
 }
 
 async function updateRowsAndReturnIds(
@@ -370,6 +376,17 @@ async function selectCount(
 
   return Number(row.value);
 }
+
+// A held case whose message never became an event (no ledger row for its
+// source evidence). Marking it resolved would hide the message for good, so
+// these are replayed from stored evidence instead.
+const HELD_WITHOUT_EVENT_WHERE = `
+  not exists (
+    select 1
+    from canonical_event_ledger held_event
+    where held_event.source_evidence_id = identity_resolution_queue.source_evidence_id
+  )
+`;
 
 function buildCollapsedToMasterWhere(masterLocalId: string): string {
   const masterLiteral = quoteSqlLiteral(masterLocalId);
@@ -696,6 +713,18 @@ async function performPlatformRepoint(input: {
         from identity_resolution_queue
         where status = 'open'
           and ${buildCollapsedToMasterWhere(input.masterLocalId)}
+          and not ${HELD_WITHOUT_EVENT_WHERE}
+      `,
+    );
+    const identityCasesToReplay = await selectCount(
+      sql,
+      "identity_resolution_queue.count_collapsed_open_held",
+      `
+        select count(*)::int as value
+        from identity_resolution_queue
+        where status = 'open'
+          and ${buildCollapsedToMasterWhere(input.masterLocalId)}
+          and ${HELD_WITHOUT_EVENT_WHERE}
       `,
     );
 
@@ -713,6 +742,7 @@ async function performPlatformRepoint(input: {
         routingReviewQueue: routingReviewQueueIds.length,
         identityResolutionQueueRepointed: identityResolutionQueueIds.length,
         identityResolutionQueueToResolve: identityCasesToResolve,
+        identityResolutionQueueToReplay: identityCasesToReplay,
         canonicalEventAudienceDeleted: canonicalEventAudienceDeletedIds.length,
         canonicalEventAudienceRepointed:
           canonicalEventAudienceRepointedIds.length,
@@ -780,11 +810,32 @@ async function resolveCollapsedIdentityCases(input: {
         updated_at = ${timestampLiteral}
       where status = 'open'
         and ${buildCollapsedToMasterWhere(input.masterLocalId)}
+        and not ${HELD_WITHOUT_EVENT_WHERE}
       returning id
     `,
   );
 
   return resolvedIds.length;
+}
+
+async function listCollapsedHeldCaseIds(input: {
+  readonly db: Stage1Database;
+  readonly masterLocalId: string;
+}): Promise<string[]> {
+  const sql = createDbSqlRunner(input.db);
+  const rows = await sql.unsafe<IdRow[]>(
+    "identity_resolution_queue.list_collapsed_open_held",
+    `
+      select id
+      from identity_resolution_queue
+      where status = 'open'
+        and ${buildCollapsedToMasterWhere(input.masterLocalId)}
+        and ${HELD_WITHOUT_EVENT_WHERE}
+      order by created_at, id
+    `,
+  );
+
+  return rows.map((row) => row.id);
 }
 
 function serializeProjection(projection: unknown): string {
@@ -992,12 +1043,6 @@ export async function mergeSfContactPair(input: {
 
   if (duplicateSalesforceRecord.isDeleted) {
     if (duplicateSalesforceRecord.masterRecordId === masterSalesforceId) {
-      if (dryRun) {
-        throw new Error(
-          `Salesforce duplicate ${duplicateSalesforceId} is already deleted/merged into ${masterSalesforceId}; dry-run refuses deleted duplicates.`,
-        );
-      }
-
       salesforceMergeStatus = "already_merged_to_master";
     } else {
       throw new Error(
@@ -1090,6 +1135,8 @@ export async function mergeSfContactPair(input: {
         duplicateLocalRecord,
         platformCounts: preflightPlatformResult.counts,
         identityCasesResolved: 0,
+        identityCasesReplayed: 0,
+        identityCasesLeftOpen: 0,
         inboxProjectionExistsAfterRefresh: false,
         inboxProjectionChanged: false,
         completedSteps: [],
@@ -1151,6 +1198,21 @@ export async function mergeSfContactPair(input: {
     });
     completedSteps.push("platform_repoint");
 
+    const heldCaseIds = await listCollapsedHeldCaseIds({
+      db: input.db,
+      masterLocalId,
+    });
+    const replayReport = await reconcileIdentityCasesByIds({
+      db: input.db,
+      repositories: createStage1RepositoryBundle(input.db),
+      caseIds: heldCaseIds,
+      dryRun: false,
+      logger,
+    });
+    const identityCasesReplayed = replayReport.resolved + replayReport.created;
+    const identityCasesLeftOpen = heldCaseIds.length - identityCasesReplayed;
+    completedSteps.push("identity_cases_replayed");
+
     const resolutionExplanation = buildIdentityResolutionExplanation({
       masterSalesforceId,
       duplicateSalesforceId,
@@ -1174,6 +1236,7 @@ export async function mergeSfContactPair(input: {
       salesforceMergeStatus === "already_merged_to_master" &&
       sumPlatformCounts(platformResult.counts) === 0 &&
       identityCasesResolved === 0 &&
+      identityCasesReplayed === 0 &&
       !inboxRefreshResult.projectionChanged;
 
     logger.log(
@@ -1185,6 +1248,12 @@ export async function mergeSfContactPair(input: {
         salesforceMergeStatus,
         platformCounts: platformResult.counts,
         identityCasesResolved,
+        identityCasesReplayed,
+        identityCasesLeftOpen,
+        replayErrors: replayReport.errors.map((error) => ({
+          caseId: error.caseId,
+          reason: error.reason,
+        })),
         inboxProjectionExistsAfterRefresh:
           inboxRefreshResult.projectionExistsAfterRefresh,
         inboxProjectionChanged: inboxRefreshResult.projectionChanged,
@@ -1206,6 +1275,8 @@ export async function mergeSfContactPair(input: {
       duplicateLocalRecord,
       platformCounts: platformResult.counts,
       identityCasesResolved,
+      identityCasesReplayed,
+      identityCasesLeftOpen,
       inboxProjectionExistsAfterRefresh:
         inboxRefreshResult.projectionExistsAfterRefresh,
       inboxProjectionChanged: inboxRefreshResult.projectionChanged,
