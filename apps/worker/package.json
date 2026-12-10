@@ -52,6 +52,7 @@
     "ops:import-gmail-mbox": "tsx src/ops/cli.ts import-gmail-mbox",
     "ops:merge-email-only-into-sf-anchored": "tsx src/ops/merge-email-only-into-sf-anchored.ts",
     "ops:merge-sf-contact-pair": "tsx src/ops/cli.ts merge-sf-contact-pair",
+    "ops:backfill-broadcast-timeline": "tsx src/ops/cli.ts backfill-broadcast-timeline",
     "ops:check-sf-subscription-permissions": "tsx src/ops/check-sf-subscription-permissions.ts",
     "ops:backfill-sf-subscriptions": "tsx src/ops/backfill-sf-subscription-preferences.ts",
     "ops:reclassify-sf-direction": "tsx src/ops/cli.ts reclassify-sf-direction",

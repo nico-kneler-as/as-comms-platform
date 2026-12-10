@@ -22,6 +22,7 @@ export * from "./exclusion-filter.js";
 export * from "./inbox-driving.js";
 export * from "./merge-renderer.js";
 export * from "./notes.js";
+export * from "./campaign-timeline-summary.js";
 export * from "./normalization.js";
 export * from "./outbound-email-dedup.js";
 export * from "./pending-outbounds.js";
