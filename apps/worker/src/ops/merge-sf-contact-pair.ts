@@ -818,6 +818,29 @@ async function resolveCollapsedIdentityCases(input: {
   return resolvedIds.length;
 }
 
+async function countOpenCases(input: {
+  readonly db: Stage1Database;
+  readonly caseIds: readonly string[];
+}): Promise<number> {
+  if (input.caseIds.length === 0) {
+    return 0;
+  }
+
+  const sql = createDbSqlRunner(input.db);
+  const idList = input.caseIds.map(quoteSqlLiteral).join(", ");
+
+  return selectCount(
+    sql,
+    "identity_resolution_queue.count_open_held_after_replay",
+    `
+      select count(*)::int as value
+      from identity_resolution_queue
+      where status = 'open'
+        and id in (${idList})
+    `,
+  );
+}
+
 async function listCollapsedHeldCaseIds(input: {
   readonly db: Stage1Database;
   readonly masterLocalId: string;
@@ -1210,7 +1233,10 @@ export async function mergeSfContactPair(input: {
       logger,
     });
     const identityCasesReplayed = replayReport.resolved + replayReport.created;
-    const identityCasesLeftOpen = heldCaseIds.length - identityCasesReplayed;
+    const identityCasesLeftOpen = await countOpenCases({
+      db: input.db,
+      caseIds: heldCaseIds,
+    });
     completedSteps.push("identity_cases_replayed");
 
     const resolutionExplanation = buildIdentityResolutionExplanation({

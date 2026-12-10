@@ -981,11 +981,13 @@ describe("merge-sf-contact-pair", () => {
 
       expect(result.dryRun).toBe(false);
       expect(result.salesforceMergeStatus).toBe("merged");
-      // Neither seeded case has an event, and neither is replay-eligible, so
-      // both stay open instead of being marked resolved with no message shown.
+      // Neither seeded case has an event. The anchor-mismatch case can't be
+      // replayed, so it stays open instead of being marked resolved with no
+      // message shown. The multi-candidate case has no stored Gmail detail,
+      // so the replay closes it as unpresentable (existing reconcile rule).
       expect(result.identityCasesResolved).toBe(0);
       expect(result.identityCasesReplayed).toBe(0);
-      expect(result.identityCasesLeftOpen).toBe(2);
+      expect(result.identityCasesLeftOpen).toBe(1);
       expect(fetchStub.state.soapMergeCalls).toBe(1);
 
       await expect(
@@ -1040,7 +1042,7 @@ describe("merge-sf-contact-pair", () => {
         candidateContactIds: [MASTER_LOCAL_ID],
       });
       expect(resolvedCases[1]).toMatchObject({
-        status: "open",
+        status: "resolved",
         anchoredContactId: null,
         candidateContactIds: [MASTER_LOCAL_ID],
       });
@@ -1279,7 +1281,7 @@ describe("merge-sf-contact-pair", () => {
         routingReviewQueue: 0,
         identityResolutionQueueRepointed: 0,
         identityResolutionQueueToResolve: 0,
-        identityResolutionQueueToReplay: 2,
+        identityResolutionQueueToReplay: 1,
         canonicalEventAudienceDeleted: 0,
         canonicalEventAudienceRepointed: 0,
         contactIdentitiesDeleted: 0,
@@ -1383,10 +1385,9 @@ describe("merge-sf-contact-pair", () => {
         status: "open",
         openedAt: "2026-07-20T10:00:00.000Z",
         resolvedAt: null,
-        normalizedIdentityValues: [
-          "volunteer@example.org",
-          "whitebarkpine@adventurescientists.org",
-        ],
+        // Real held cases carry only the volunteer's email: capture drops
+        // our own aliases from the identity values.
+        normalizedIdentityValues: ["volunteer@example.org"],
         anchoredContactId: null,
         explanation: "Multiple candidates before merge.",
       });
