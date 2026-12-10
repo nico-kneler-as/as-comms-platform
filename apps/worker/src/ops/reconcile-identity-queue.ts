@@ -117,18 +117,44 @@ function isReplayEligibleGmailMultiCandidateCase(
   return internalEmails.length > 0 && externalEmails.length === 1;
 }
 
+// After a contact merge, a multi-candidate case can collapse to a single
+// contact. Capture drops our own aliases from the identity values, so these
+// cases carry just the volunteer's email: one external email is enough.
+function isMergeCollapsedGmailMultiCandidateCase(
+  caseRecord: IdentityResolutionCase
+): boolean {
+  const candidates = uniqueStrings(
+    [caseRecord.anchoredContactId, ...caseRecord.candidateContactIds].filter(
+      (value): value is string => value !== null
+    )
+  );
+  const externalEmails = uniqueStrings(caseRecord.normalizedIdentityValues).filter(
+    (value) => EMAIL_PATTERN.test(value) && !isAdventureScientistsEmail(value)
+  );
+
+  return candidates.length === 1 && externalEmails.length === 1;
+}
+
 function isSupportedReconcileCase(input: {
   readonly caseRecord: IdentityResolutionCase;
   readonly sourceEvidence: SourceEvidenceRecord;
+  readonly allowMergeCollapsed?: boolean;
 }): boolean {
   if (input.caseRecord.reasonCode === "identity_missing_anchor") {
     return true;
   }
 
+  if (
+    input.caseRecord.reasonCode !== "identity_multi_candidate" ||
+    input.sourceEvidence.provider !== "gmail"
+  ) {
+    return false;
+  }
+
   return (
-    input.caseRecord.reasonCode === "identity_multi_candidate" &&
-    input.sourceEvidence.provider === "gmail" &&
-    isReplayEligibleGmailMultiCandidateCase(input.caseRecord)
+    isReplayEligibleGmailMultiCandidateCase(input.caseRecord) ||
+    (input.allowMergeCollapsed === true &&
+      isMergeCollapsedGmailMultiCandidateCase(input.caseRecord))
   );
 }
 
@@ -136,6 +162,7 @@ async function loadOpenIdentityReconcileTargets(input: {
   readonly repositories: Stage1RepositoryBundle;
   readonly limit?: number;
   readonly caseIds?: ReadonlySet<string>;
+  readonly allowMergeCollapsed?: boolean;
 }): Promise<{
   readonly targets: readonly ReconcileTarget[];
   readonly errors: readonly ReconcileError[];
@@ -188,7 +215,8 @@ async function loadOpenIdentityReconcileTargets(input: {
     if (
       !isSupportedReconcileCase({
         caseRecord,
-        sourceEvidence
+        sourceEvidence,
+        allowMergeCollapsed: input.allowMergeCollapsed === true
       })
     ) {
       continue;
@@ -318,6 +346,7 @@ async function executeTarget(input: {
   readonly db: Stage1Database;
   readonly target: ReconcileTarget;
   readonly dryRun: boolean;
+  readonly allowMergeCollapsed: boolean;
 }): Promise<ReconcileExecutionResult> {
   const processedAt = new Date().toISOString();
   let execution: ReconcileExecutionResult | null = null;
@@ -334,7 +363,8 @@ async function executeTarget(input: {
       currentCase?.status !== "open" ||
       !isSupportedReconcileCase({
         caseRecord: currentCase,
-        sourceEvidence: input.target.sourceEvidence
+        sourceEvidence: input.target.sourceEvidence,
+        allowMergeCollapsed: input.allowMergeCollapsed
       })
     ) {
       execution = {
@@ -477,6 +507,7 @@ export async function reconcileIdentityCasesByIds(input: {
     repositories: input.repositories,
     dryRun: input.dryRun,
     caseIds: new Set(input.caseIds),
+    allowMergeCollapsed: true,
     ...(input.logger === undefined ? {} : { logger: input.logger })
   });
 }
@@ -487,13 +518,15 @@ async function runReconcile(input: {
   readonly dryRun: boolean;
   readonly limit?: number;
   readonly caseIds?: ReadonlySet<string>;
+  readonly allowMergeCollapsed?: boolean;
   readonly logger?: Pick<Console, "log">;
 }): Promise<ReconcileReport> {
   const logger = input.logger ?? console;
   const initialTargets = await loadOpenIdentityReconcileTargets({
     repositories: input.repositories,
     ...(input.limit === undefined ? {} : { limit: input.limit }),
-    ...(input.caseIds === undefined ? {} : { caseIds: input.caseIds })
+    ...(input.caseIds === undefined ? {} : { caseIds: input.caseIds }),
+    allowMergeCollapsed: input.allowMergeCollapsed === true
   });
 
   if (!input.dryRun) {
@@ -532,7 +565,8 @@ async function runReconcile(input: {
         const execution = await executeTarget({
           db: input.db,
           target,
-          dryRun: input.dryRun
+          dryRun: input.dryRun,
+          allowMergeCollapsed: input.allowMergeCollapsed === true
         });
 
         report = classifyExecution({
