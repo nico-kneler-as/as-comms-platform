@@ -16,6 +16,7 @@ export * from "./campaign-types.js";
 export * from "./compose-audience.js";
 export * from "./consent-ledger.js";
 export * from "./contact-email-resolution.js";
+export * from "./external-automated-email.js";
 export * from "./contact-resolution.js";
 export * from "./consent.js";
 export * from "./exclusion-filter.js";
