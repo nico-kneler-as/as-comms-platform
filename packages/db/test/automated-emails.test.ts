@@ -428,6 +428,7 @@ describe("automated email repositories", () => {
       duplicate: 0,
       held: 1,
       failed: 0,
+      suppressed: 0,
     });
     expect(received.status).toBe("received");
   });
