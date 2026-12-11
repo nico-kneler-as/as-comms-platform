@@ -1,8 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type * as IntegrationsModule from "@as-comms/integrations";
-import { PostmarkProviderError } from "@as-comms/integrations";
-
 const headersMock = vi.hoisted(() => vi.fn());
 const createPostmarkClientMock = vi.hoisted(() => vi.fn());
 const readWebEnvMock = vi.hoisted(() => vi.fn());
@@ -15,7 +12,7 @@ vi.mock("next/headers", () => ({
 }));
 
 vi.mock("@as-comms/integrations", async (importOriginal) => ({
-  ...(await importOriginal<typeof IntegrationsModule>()),
+  ...(await importOriginal<Record<string, unknown>>()),
   createPostmarkClient: createPostmarkClientMock,
 }));
 
@@ -217,8 +214,8 @@ describe("campaign org-sender actions", () => {
       runId: "run-unconfirmed",
     });
     sendBatchMock.mockRejectedValueOnce(
-      new PostmarkProviderError({
-        message: "Postmark request timed out.",
+      // Shape of the Postmark client's error when no answer arrived.
+      Object.assign(new Error("Postmark request timed out."), {
         outcome: "unknown",
       }),
     );

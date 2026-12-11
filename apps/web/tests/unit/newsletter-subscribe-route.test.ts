@@ -4,15 +4,13 @@ import {
   newsletterSignupErrorSchema,
   newsletterSignupSuccessSchema,
 } from "@as-comms/contracts";
-import type * as IntegrationsModule from "@as-comms/integrations";
-import { PostmarkProviderError } from "@as-comms/integrations";
 
 const createPostmarkClientMock = vi.hoisted(() => vi.fn());
 const sendBatchMock = vi.hoisted(() => vi.fn());
 const verifyTurnstileMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@as-comms/integrations", async (importOriginal) => ({
-  ...(await importOriginal<typeof IntegrationsModule>()),
+  ...(await importOriginal<Record<string, unknown>>()),
   createPostmarkClient: createPostmarkClientMock,
 }));
 
@@ -518,8 +516,8 @@ describe("newsletter subscribe route handler", () => {
 
   it("logs an unknown welcome outcome and sends it only once", async () => {
     sendBatchMock.mockRejectedValueOnce(
-      new PostmarkProviderError({
-        message: "Postmark request timed out.",
+      // Shape of the Postmark client's error when no answer arrived.
+      Object.assign(new Error("Postmark request timed out."), {
         outcome: "unknown",
       }),
     );

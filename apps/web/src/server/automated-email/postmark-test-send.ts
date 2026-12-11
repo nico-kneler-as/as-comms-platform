@@ -1,6 +1,12 @@
-import { createPostmarkClient } from "@as-comms/integrations";
+import {
+  createPostmarkClient,
+  isPostmarkOutcomeUnknown,
+} from "@as-comms/integrations";
 
 import { readWebEnv } from "../env";
+
+/** True when Postmark gave no readable answer, so the email may have gone out. */
+export { isPostmarkOutcomeUnknown };
 
 /**
  * The one server-side composition point for automated-email test sends.
