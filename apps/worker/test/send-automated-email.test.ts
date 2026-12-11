@@ -10,6 +10,7 @@ import {
   updateSendStatus,
 } from "@as-comms/db";
 import { verifyExpeditionWithdrawToken } from "@as-comms/domain";
+import { PostmarkProviderError } from "@as-comms/integrations";
 
 import {
   createAutomatedEmailSendTask,
@@ -528,6 +529,69 @@ describe("send-automated-email task", () => {
       providerMessageId: null,
     });
     expect(opsAlert.send).not.toHaveBeenCalled();
+  });
+
+  it("fails for good, with an alert, when Postmark's answer never arrived", async () => {
+    if (context === null) {
+      throw new Error("Expected test context.");
+    }
+
+    const template = await seedTemplate(context, { active: true });
+    const send = await seedSend(context, template.id);
+    const postmarkClient = {
+      sendBatch: vi.fn().mockRejectedValue(
+        new PostmarkProviderError({
+          message: "Postmark request timed out. Token ser***.",
+          outcome: "unknown",
+        }),
+      ),
+    };
+    const { task, opsAlert } = createTask(context, {
+      salesforceClient: createSalesforceClient(),
+      postmarkClient,
+    });
+
+    // Resolves instead of throwing, so graphile-worker does not retry it.
+    await expect(task({ sendId: send.id }, {} as never)).resolves.toBeUndefined();
+    await expect(getSendLogRow(context.db, send.id)).resolves.toMatchObject({
+      status: "failed",
+      statusReason: "postmark_outcome_unknown",
+      providerMessageId: null,
+    });
+    expect(opsAlert.send).toHaveBeenCalledTimes(1);
+
+    // A second run of the same job (a retry or a re-enqueue) sends nothing.
+    await task({ sendId: send.id }, {} as never);
+    expect(postmarkClient.sendBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rethrows a rate-limited send so the job retries it", async () => {
+    if (context === null) {
+      throw new Error("Expected test context.");
+    }
+
+    const template = await seedTemplate(context, { active: true });
+    const send = await seedSend(context, template.id);
+    const rateLimited = new PostmarkProviderError({
+      message: "Postmark request failed with status 429.",
+      status: 429,
+      retryable: true,
+      outcome: "rejected",
+    });
+    const postmarkClient = {
+      sendBatch: vi.fn().mockRejectedValue(rateLimited),
+    };
+    const { task } = createTask(context, {
+      salesforceClient: createSalesforceClient(),
+      postmarkClient,
+    });
+
+    await expect(task({ sendId: send.id }, {} as never)).rejects.toBe(
+      rateLimited,
+    );
+    await expect(getSendLogRow(context.db, send.id)).resolves.toMatchObject({
+      status: "received",
+    });
   });
 
   it("sends normally without a withdraw link when link configuration is null", async () => {

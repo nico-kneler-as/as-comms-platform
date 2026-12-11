@@ -27,6 +27,9 @@ describe("automated email send presentation", () => {
     expect(formatAutomatedEmailSendReason("postmark_rejected")).toBe(
       "Postmark rejected this email",
     );
+    expect(formatAutomatedEmailSendReason("postmark_outcome_unknown")).toBe(
+      "Postmark did not confirm this email; check its activity log before resending",
+    );
     expect(formatAutomatedEmailSendReason("suppressed:complaint")).toBe(
       "recipient marked an email as spam, so the address is blocked",
     );

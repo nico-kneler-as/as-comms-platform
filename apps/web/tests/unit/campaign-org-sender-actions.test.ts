@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as IntegrationsModule from "@as-comms/integrations";
+import { PostmarkProviderError } from "@as-comms/integrations";
+
 const headersMock = vi.hoisted(() => vi.fn());
 const createPostmarkClientMock = vi.hoisted(() => vi.fn());
 const readWebEnvMock = vi.hoisted(() => vi.fn());
@@ -11,7 +14,8 @@ vi.mock("next/headers", () => ({
   headers: headersMock,
 }));
 
-vi.mock("@as-comms/integrations", () => ({
+vi.mock("@as-comms/integrations", async (importOriginal) => ({
+  ...(await importOriginal<typeof IntegrationsModule>()),
   createPostmarkClient: createPostmarkClientMock,
 }));
 
@@ -202,6 +206,32 @@ describe("campaign org-sender actions", () => {
       });
     },
   );
+
+  it("does not invite a retry when Postmark never confirmed the test send", async () => {
+    if (runtime === null) {
+      throw new Error("Expected runtime.");
+    }
+
+    await seedNewsletterRun(runtime, {
+      launchType: "normal_email",
+      runId: "run-unconfirmed",
+    });
+    sendBatchMock.mockRejectedValueOnce(
+      new PostmarkProviderError({
+        message: "Postmark request timed out.",
+        outcome: "unknown",
+      }),
+    );
+
+    const result = await testSend("run-unconfirmed", "recipient@example.org");
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: "campaign_test_send_unconfirmed",
+    });
+    expect(result).not.toHaveProperty("retryable");
+    expect(sendBatchMock).toHaveBeenCalledTimes(1);
+  });
 
   it("unpublishes and republishes a rendered web version with the current user", async () => {
     if (runtime === null) {

@@ -186,6 +186,8 @@ function createMockPostmarkClient(input: {
   ) => Promise<void> | void;
   resultFor?: (email: string) => { readonly errorCode: number; readonly message: string };
   throwOnCall?: readonly number[];
+  unknownOutcomeOnCall?: readonly number[];
+  dropLastResult?: boolean;
 }) {
   let calls = 0;
 
@@ -209,8 +211,18 @@ function createMockPostmarkClient(input: {
 
       await input.onBatch?.(req.messages);
 
+      if (input.unknownOutcomeOnCall?.includes(calls)) {
+        // Shape of the Postmark client's error when no answer arrived.
+        throw Object.assign(
+          new Error(`Simulated timeout on call ${String(calls)}.`),
+          { outcome: "unknown", retryable: false },
+        );
+      }
+
       return {
-        results: req.messages.map((message) => {
+        results: req.messages
+          .slice(0, input.dropLastResult === true ? -1 : undefined)
+          .map((message) => {
           const outcome = input.resultFor?.(message.To) ?? {
             errorCode: 0,
             message: "OK",
@@ -1110,6 +1122,97 @@ describe("Campaign send orchestrator", () => {
     );
     expect(refreshedRun?.state).toBe("complete");
     expect(storeRendered).not.toHaveBeenCalled();
+  });
+
+  it("never resends a batch whose Postmark outcome is unknown", async () => {
+    const context = await createTestStage1Context();
+    contexts.push(context);
+    await seedProject(context);
+    await seedAudience(context, 50);
+    const submitted: string[] = [];
+    const runtime = createOrchestrator(
+      context,
+      createMockPostmarkClient({
+        unknownOutcomeOnCall: [2],
+        onBatch(messages) {
+          submitted.push(...messages.map((message) => message.To));
+        },
+      }),
+      20,
+    );
+    const run = await runtime.campaigns.campaignRuns.create(
+      buildDraftInput({ id: "run-unknown-outcome", launchType: "html_email" }),
+    );
+
+    await runtime.orchestrator.freeze(
+      run.id,
+      new Date("2026-05-15T12:00:00.000Z"),
+    );
+    await expect(runtime.orchestrator.processSendRequest(run.id)).rejects.toThrow(
+      /no readable answer for a batch of 20/,
+    );
+
+    let snapshots = await runtime.campaigns.audienceSnapshots.listForRun(run.id);
+    const byStatus = (status: string) =>
+      snapshots.filter((snapshot) => snapshot.deliveryStatus === status);
+    expect(byStatus("sent")).toHaveLength(20);
+    expect(byStatus("failed")).toHaveLength(20);
+    expect(byStatus("pending")).toHaveLength(10);
+    expect(byStatus("failed").every((snapshot) => snapshot.providerMessageId === null)).toBe(true);
+    const unknownBatch = new Set(submitted.slice(20, 40));
+
+    const audit = (
+      await context.repositories.auditEvidence.listByEntity({
+        entityType: "campaign_run",
+        entityId: run.id,
+      })
+    ).find((entry) => entry.action === "campaign_run.batch_outcome_unknown");
+    expect(audit?.metadataJson).toMatchObject({ batchSize: 20 });
+
+    // What a graphile-worker job retry does: run the same request again.
+    await runtime.orchestrator.processSendRequest(run.id);
+
+    expect(submitted).toHaveLength(50);
+    expect(new Set(submitted).size).toBe(50);
+    expect(submitted.slice(40).some((email) => unknownBatch.has(email))).toBe(false);
+    snapshots = await runtime.campaigns.audienceSnapshots.listForRun(run.id);
+    expect(byStatus("sent")).toHaveLength(30);
+    expect(byStatus("failed")).toHaveLength(20);
+    expect(byStatus("pending")).toHaveLength(0);
+    expect((await runtime.campaigns.campaignRuns.findById(run.id))?.state).toBe(
+      "complete",
+    );
+  });
+
+  it("marks a recipient failed when Postmark's answer has no result for it", async () => {
+    const context = await createTestStage1Context();
+    contexts.push(context);
+    await seedProject(context);
+    await seedAudience(context, 3);
+    const runtime = createOrchestrator(
+      context,
+      createMockPostmarkClient({ dropLastResult: true }),
+    );
+    const run = await runtime.campaigns.campaignRuns.create(
+      buildDraftInput({ id: "run-missing-result", launchType: "html_email" }),
+    );
+
+    await runtime.orchestrator.freeze(
+      run.id,
+      new Date("2026-05-15T12:00:00.000Z"),
+    );
+    await runtime.orchestrator.processSendRequest(run.id);
+
+    const snapshots = await runtime.campaigns.audienceSnapshots.listForRun(run.id);
+    expect(
+      snapshots.filter((snapshot) => snapshot.deliveryStatus === "sent"),
+    ).toHaveLength(2);
+    expect(
+      snapshots.filter((snapshot) => snapshot.deliveryStatus === "failed"),
+    ).toHaveLength(1);
+    expect((await runtime.campaigns.campaignRuns.findById(run.id))?.state).toBe(
+      "complete",
+    );
   });
 
   it("re-checks exclusions at delivery time and suppresses opted-out recipients", async () => {

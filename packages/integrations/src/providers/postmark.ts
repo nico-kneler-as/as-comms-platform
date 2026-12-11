@@ -97,20 +97,45 @@ interface PostmarkDomainDetailResponse {
   readonly ReturnPathDomainCNAMEValue: string;
 }
 
-class PostmarkProviderError extends Error {
+/**
+ * What a failed Postmark request proves:
+ * - rejected: Postmark answered with an error (a 4xx), so nothing was sent.
+ * - unknown: no readable answer (timeout, network error, a 5xx, or a 2xx we
+ *   could not read). For a send, Postmark may have accepted the email, so the
+ *   caller must not send it again.
+ */
+export type PostmarkFailureOutcome = "rejected" | "unknown";
+
+export class PostmarkProviderError extends Error {
   readonly status: number | null;
   readonly retryable: boolean;
+  readonly outcome: PostmarkFailureOutcome;
 
   constructor(input: {
     readonly message: string;
     readonly status?: number | null;
     readonly retryable?: boolean;
+    readonly outcome?: PostmarkFailureOutcome;
   }) {
     super(input.message);
     this.name = "PostmarkProviderError";
     this.status = input.status ?? null;
     this.retryable = input.retryable ?? false;
+    this.outcome = input.outcome ?? "rejected";
   }
+}
+
+/**
+ * True when a send failed without a readable answer from Postmark: the email
+ * may have gone out, so it must not be sent again automatically.
+ */
+export function isPostmarkOutcomeUnknown(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "outcome" in error &&
+    error.outcome === "unknown"
+  );
 }
 
 function maskToken(token: string): string {
@@ -200,6 +225,19 @@ function sanitizeErrorMessage(
   return `Postmark request failed with status ${String(status)} using token ${maskToken(token)}.${detailPart}`;
 }
 
+const UNREADABLE = Symbol("unreadable");
+
+function tryParseJson(text: string): unknown {
+  if (text.trim().length === 0) {
+    return null;
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return UNREADABLE;
+  }
+}
+
 function readDetailText(payload: unknown): string | null {
   if (typeof payload !== "object" || payload === null) {
     return null;
@@ -276,6 +314,13 @@ export function createPostmarkClient(opts: {
   const runLimited = createConcurrencyLimiter(8);
   const accountToken = opts.accountToken?.trim() ?? null;
 
+  /**
+   * `retry: true` is only for read-only requests: a timeout, network error or
+   * 5xx is tried again. A send uses `retry: false` and gets exactly one
+   * attempt, because a retry after an answer that never arrived can deliver
+   * the same email twice. Its failures say whether Postmark definitely
+   * rejected the request or the outcome is unknown.
+   */
   async function executeJsonRequest<T>(input: {
     readonly path: string;
     readonly method?: "GET" | "POST";
@@ -283,16 +328,18 @@ export function createPostmarkClient(opts: {
     readonly tokenHeader: "X-Postmark-Server-Token" | "X-Postmark-Account-Token";
     readonly body?: unknown;
     readonly extraHeaders?: Record<string, string>;
-    readonly retry5xx?: boolean;
+    readonly retry: boolean;
   }): Promise<T> {
     const body =
       input.body === undefined ? undefined : JSON.stringify(input.body);
+    const maxAttempts = input.retry ? MAX_ATTEMPTS : 1;
 
     let attempt = 0;
     for (;;) {
       attempt += 1;
 
       let response: Response;
+      let responseText: string;
       try {
         response = await runLimited(() =>
           fetchImpl(`${baseUrl}${input.path}`, {
@@ -307,41 +354,64 @@ export function createPostmarkClient(opts: {
             signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
           }),
         );
+        responseText = await response.text();
       } catch (error) {
         const message =
           error instanceof Error && error.name === "TimeoutError"
             ? "Postmark request timed out."
             : "Postmark request failed before receiving a response.";
-        if (attempt < MAX_ATTEMPTS) {
+        if (attempt < maxAttempts) {
           await sleep(BACKOFF_MS * 2 ** (attempt - 1));
           continue;
         }
         throw new PostmarkProviderError({
           message: `${message} Token ${maskToken(input.token)}.`,
-          retryable: true,
+          retryable: input.retry,
+          outcome: "unknown",
         });
       }
 
-      const responseText = await response.text();
-      const parsed =
-        responseText.trim().length === 0
-          ? null
-          : (JSON.parse(responseText) as unknown);
+      if (response.status >= 500) {
+        if (attempt < maxAttempts) {
+          await sleep(BACKOFF_MS * 2 ** (attempt - 1));
+          continue;
+        }
+        throw new PostmarkProviderError({
+          message: sanitizeErrorMessage(
+            response.status,
+            input.token,
+            readDetailText(tryParseJson(responseText)),
+          ),
+          status: response.status,
+          retryable: input.retry,
+          outcome: "unknown",
+        });
+      }
+
+      const parsed = tryParseJson(responseText);
 
       if (response.ok) {
+        if (parsed === UNREADABLE) {
+          throw new PostmarkProviderError({
+            message: `Postmark answered with status ${String(response.status)} but the body could not be read. Token ${maskToken(input.token)}.`,
+            status: response.status,
+            outcome: "unknown",
+          });
+        }
         return parsed as T;
       }
 
-      const detail = readDetailText(parsed);
-      if (response.status >= 500 && input.retry5xx === true && attempt < MAX_ATTEMPTS) {
-        await sleep(BACKOFF_MS * 2 ** (attempt - 1));
-        continue;
-      }
-
+      // A 4xx is a definite answer: Postmark took nothing. Only a rate limit
+      // is worth trying again later.
       throw new PostmarkProviderError({
-        message: sanitizeErrorMessage(response.status, input.token, detail),
+        message: sanitizeErrorMessage(
+          response.status,
+          input.token,
+          readDetailText(parsed),
+        ),
         status: response.status,
-        retryable: response.status >= 500,
+        retryable: response.status === 429,
+        outcome: "rejected",
       });
     }
   }
@@ -356,29 +426,27 @@ export function createPostmarkClient(opts: {
       // surprising `Message: "Invalid JSON"` text.
       const messages = req.messages.map((message) => ({ ...message }));
       const token = req.isTest ? POSTMARK_TEST_TOKEN : opts.serverToken;
-      const results = await executeJsonRequest<readonly PostmarkBatchSendResult[]>(
-        req.isTest
-          ? {
-              path: "/email/batch",
-              method: "POST",
-              token,
-              tokenHeader: "X-Postmark-Server-Token",
-              body: messages,
-              extraHeaders: { "X-AS-Test": "true" },
-              retry5xx: true,
-            }
-          : {
-              path: "/email/batch",
-              method: "POST",
-              token,
-              tokenHeader: "X-Postmark-Server-Token",
-              body: messages,
-              retry5xx: true,
-            },
-      );
+      const results = await executeJsonRequest<unknown>({
+        path: "/email/batch",
+        method: "POST",
+        token,
+        tokenHeader: "X-Postmark-Server-Token",
+        body: messages,
+        ...(req.isTest ? { extraHeaders: { "X-AS-Test": "true" } } : {}),
+        retry: false,
+      });
+
+      // Postmark answers one result per message, in order. Any other shape
+      // means we cannot tell which emails went out.
+      if (!Array.isArray(results) || results.length !== messages.length) {
+        throw new PostmarkProviderError({
+          message: `Postmark batch answer did not list one result per message. Token ${maskToken(token)}.`,
+          outcome: "unknown",
+        });
+      }
 
       return {
-        results,
+        results: results as readonly PostmarkBatchSendResult[],
       };
     },
 
@@ -413,6 +481,7 @@ export function createPostmarkClient(opts: {
         path: "/domains?count=500&offset=0",
         token: accountToken,
         tokenHeader: "X-Postmark-Account-Token",
+        retry: true,
       });
       const match =
         domains.Domains.find(
@@ -434,6 +503,7 @@ export function createPostmarkClient(opts: {
         path: `/domains/${String(match.ID)}`,
         token: accountToken,
         tokenHeader: "X-Postmark-Account-Token",
+        retry: true,
       });
 
       return normalizeSenderStatus(trimmedDomain, detail);

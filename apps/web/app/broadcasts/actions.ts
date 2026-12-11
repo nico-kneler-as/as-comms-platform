@@ -44,7 +44,10 @@ import {
   readEnduranceListLinkConfig,
 } from "@as-comms/domain";
 import { tryNormalizePhoneE164 } from "@as-comms/domain/phone";
-import { createPostmarkClient } from "@as-comms/integrations";
+import {
+  createPostmarkClient,
+  isPostmarkOutcomeUnknown,
+} from "@as-comms/integrations";
 import { z } from "zod";
 
 import type { UiError, UiSuccess } from "@/src/server/ui-result";
@@ -1796,6 +1799,12 @@ export async function testSend(
       requestId: newRequestId(),
     };
   } catch (error) {
+    if (isPostmarkOutcomeUnknown(error)) {
+      return errorResult(
+        "campaign_test_send_unconfirmed",
+        "Postmark did not confirm the test email, so it may still arrive. Check the inbox before sending another.",
+      );
+    }
     return errorResult(
       "campaign_test_send_failed",
       error instanceof Error

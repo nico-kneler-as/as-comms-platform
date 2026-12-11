@@ -5,7 +5,10 @@ import {
   newsletterSignupRequestSchema,
   newsletterSignupSuccessSchema,
 } from "@as-comms/contracts";
-import { createPostmarkClient } from "@as-comms/integrations";
+import {
+  createPostmarkClient,
+  isPostmarkOutcomeUnknown,
+} from "@as-comms/integrations";
 
 import { createDirectNewsletterUnsubscribeToken } from "@/app/u/[token]/_lib/unsubscribe";
 import { readWebEnv } from "@/src/server/env";
@@ -513,8 +516,13 @@ export async function POST(request: Request): Promise<Response> {
             firstName: result.subscriber.firstName,
           },
         });
-      } catch {
-        console.error("Newsletter welcome email failed.", { requestId });
+      } catch (error) {
+        // Never retried: a resubmit finds the subscriber already there and
+        // sends no welcome, so an unknown outcome cannot become a duplicate.
+        console.error("Newsletter welcome email failed.", {
+          requestId,
+          outcome: isPostmarkOutcomeUnknown(error) ? "unknown" : "failed",
+        });
       }
     }
 

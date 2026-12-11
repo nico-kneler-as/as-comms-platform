@@ -28,7 +28,10 @@ import {
   updateSendStatus,
   type AutomatedEmailSendsDatabase,
 } from "@as-comms/db";
-import type { PostmarkClient } from "@as-comms/integrations";
+import {
+  isPostmarkOutcomeUnknown,
+  type PostmarkClient,
+} from "@as-comms/integrations";
 
 import type { OpsAlertSender } from "../../ops-alert/sender.js";
 
@@ -549,6 +552,23 @@ export function createAutomatedEmailSendTask(
       });
       providerResult = response.results[0];
     } catch (error) {
+      if (isPostmarkOutcomeUnknown(error)) {
+        // No readable answer: Postmark may have sent it. Final, so a job
+        // retry cannot email the volunteer twice; the alert asks a person to
+        // check Postmark's activity log.
+        await finishTerminal(
+          deps,
+          send,
+          {
+            status: "failed",
+            statusReason: "postmark_outcome_unknown",
+            renderedPreview,
+          },
+          { alert: true, at: currentTime },
+        );
+        return;
+      }
+
       if (isTransientProviderError(error)) {
         throw error;
       }

@@ -12,6 +12,7 @@ import {
   buildAutomatedEmailSampleValues,
   renderAutomatedEmail,
 } from "@as-comms/domain";
+import { isPostmarkOutcomeUnknown } from "@as-comms/integrations";
 import { z } from "zod";
 
 import type { UiError, UiSuccess } from "@/src/server/ui-result";
@@ -960,7 +961,13 @@ export async function sendTestAction(input: {
     }
 
     return success({ recipientEmail: parsed.data.recipientEmail });
-  } catch {
+  } catch (error) {
+    if (isPostmarkOutcomeUnknown(error)) {
+      return errorResult(
+        "test_send_unconfirmed",
+        "Postmark did not confirm the test email, so it may still arrive. Check the inbox before sending another.",
+      );
+    }
     return errorResult(
       "test_send_failed",
       "The test email could not be sent. Try again.",
