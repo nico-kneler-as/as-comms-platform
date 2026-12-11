@@ -13,6 +13,7 @@ describe("automated email send presentation", () => {
       duplicate: { label: "Duplicate", tone: "slate" },
       held: { label: "Held", tone: "amber" },
       failed: { label: "Failed", tone: "rose" },
+      suppressed: { label: "Blocked", tone: "slate" },
     });
   });
 
@@ -25,6 +26,9 @@ describe("automated email send presentation", () => {
     );
     expect(formatAutomatedEmailSendReason("postmark_rejected")).toBe(
       "Postmark rejected this email",
+    );
+    expect(formatAutomatedEmailSendReason("suppressed:complaint")).toBe(
+      "recipient marked an email as spam, so the address is blocked",
     );
     expect(formatAutomatedEmailSendReason("future_internal_code")).toBe(
       "unrecognized delivery issue",

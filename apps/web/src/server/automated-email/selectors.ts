@@ -50,6 +50,7 @@ export interface AutomatedEmailSendCountsViewModel {
   readonly duplicate: number;
   readonly held: number;
   readonly failed: number;
+  readonly suppressed: number;
 }
 
 export interface AutomatedEmailProjectViewModel {
@@ -183,6 +184,7 @@ function toSendCounts(
     duplicate: counts.duplicate,
     held: counts.held,
     failed: counts.failed,
+    suppressed: counts.suppressed,
   };
 }
 

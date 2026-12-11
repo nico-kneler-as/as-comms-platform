@@ -309,6 +309,7 @@ export async function getSendStatusCountsByTemplateId(
     duplicate: 0,
     held: 0,
     failed: 0,
+    suppressed: 0,
   };
   const rows = await db
     .select({

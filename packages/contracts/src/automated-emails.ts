@@ -23,6 +23,10 @@ export const automatedEmailSendStatusValues = [
   "duplicate",
   "held",
   "failed",
+  // Not sent because the address is on Houston's suppression list (a hard
+  // bounce, spam complaint or manual block), or Postmark has deactivated it.
+  // Final: nothing retries it.
+  "suppressed",
 ] as const;
 
 export const automatedEmailSendStatusSchema = z.enum(

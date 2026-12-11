@@ -92,6 +92,61 @@ function newsletterWelcomeEvent(
   });
 }
 
+function automatedEmailEvent(
+  fixture: "bounce.json" | "spam-complaint.json" | "delivery.json",
+  metadata: { readonly templateId: string; readonly sendId: string },
+  overrides: Record<string, unknown> = {},
+): string {
+  const event = loadFixturePayload(fixture) as Record<string, unknown>;
+  return JSON.stringify({
+    ...event,
+    ...overrides,
+    Metadata: { ...metadata, expeditionMemberId: "a0B000000000001" },
+  });
+}
+
+async function seedAutomatedSend(runtime: Stage1WebTestRuntime) {
+  await runtime.context.repositories.projectDimensions.upsert({
+    projectId: "project-automated",
+    projectName: "Automated Test Project",
+    projectAlias: "automated-test",
+    connectedToProjectId: null,
+    source: "manual",
+    isActive: true,
+    aiKnowledgeUrl: null,
+    aiKnowledgeSyncedAt: null,
+    aiKnowledgeSources: [],
+    aiOperatingContext: "",
+    aiAutoSyncSchedule: "never",
+    aiOptimizedSynthesizedAt: null,
+    aiOptimizedInputHash: null,
+  });
+  await runtime.context.repositories.contacts.upsert({
+    id: "contact-automated",
+    salesforceContactId: null,
+    displayName: "Automated Test Contact",
+    primaryEmail: "john@example.com",
+    primaryPhone: null,
+    createdAt: "2026-05-15T12:00:00.000Z",
+    updatedAt: "2026-05-15T12:00:00.000Z",
+  });
+  const template = await runtime.runtime.automatedEmails.createTemplate({
+    projectId: "project-automated",
+    name: "You're accepted",
+    draftSubject: "Welcome",
+    draftDoc: { type: "doc", content: [] },
+    createdBy: null,
+  });
+  const send = await runtime.runtime.automatedEmails.createSendLogRow({
+    templateId: template.id,
+    projectId: "project-automated",
+    expeditionMemberId: "a0B000000000001",
+    contactId: "contact-automated",
+    payload: {},
+  });
+  return { templateId: template.id, sendId: send.id };
+}
+
 async function listDeadLetters(runtime: Stage1WebTestRuntime) {
   return runtime.context.db.select().from(postmarkWebhookDeadLetter);
 }
@@ -559,6 +614,102 @@ describe("Postmark webhook route handler", () => {
     expect(delivery.status).toBe(200);
     expect(open.status).toBe(200);
     expect(await listDeadLetters(runtime)).toHaveLength(0);
+  });
+
+  it("suppresses an automated-email hard bounce without a snapshot dead letter", async () => {
+    if (runtime === null) throw new Error("Runtime not initialized.");
+    const metadata = await seedAutomatedSend(runtime);
+
+    const response = await POST(
+      signRequest(automatedEmailEvent("bounce.json", metadata)),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(
+      requireCampaigns().suppressionList.findActive(
+        "john@example.com",
+        new Date("2099-01-01T00:00:00Z"),
+      ),
+    ).resolves.toMatchObject({ reason: "hard_bounce" });
+    expect(await listDeadLetters(runtime)).toHaveLength(0);
+  });
+
+  it("does not suppress a soft automated-email bounce or dead-letter it", async () => {
+    if (runtime === null) throw new Error("Runtime not initialized.");
+    const metadata = await seedAutomatedSend(runtime);
+
+    const response = await POST(
+      signRequest(
+        automatedEmailEvent("bounce.json", metadata, { Inactive: false }),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(
+      requireCampaigns().suppressionList.isSuppressed(
+        "john@example.com",
+        new Date("2099-01-01T00:00:00Z"),
+      ),
+    ).resolves.toBe(false);
+    expect(await listDeadLetters(runtime)).toHaveLength(0);
+  });
+
+  it("suppresses an automated-email spam complaint and opens a review for the contact", async () => {
+    if (runtime === null) throw new Error("Runtime not initialized.");
+    const metadata = await seedAutomatedSend(runtime);
+
+    const response = await POST(
+      signRequest(automatedEmailEvent("spam-complaint.json", metadata)),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(
+      requireCampaigns().suppressionList.findActive(
+        "john@example.com",
+        new Date("2099-01-01T00:00:00Z"),
+      ),
+    ).resolves.toMatchObject({ reason: "complaint" });
+    const reviews =
+      await runtime.context.repositories.identityResolutionQueue.listOpenByContactId(
+        "contact-automated",
+      );
+    expect(
+      reviews.some(
+        (row) =>
+          row.id.startsWith("postmark-spam-complaint:") &&
+          row.explanation.includes("automated email"),
+      ),
+    ).toBe(true);
+    expect(await listDeadLetters(runtime)).toHaveLength(0);
+  });
+
+  it("processes an automated-email delivery without a snapshot dead letter", async () => {
+    if (runtime === null) throw new Error("Runtime not initialized.");
+    const metadata = await seedAutomatedSend(runtime);
+
+    const response = await POST(
+      signRequest(automatedEmailEvent("delivery.json", metadata)),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await listDeadLetters(runtime)).toHaveLength(0);
+  });
+
+  it("still dead-letters an event whose automated send id matches no send", async () => {
+    if (runtime === null) throw new Error("Runtime not initialized.");
+    const { templateId } = await seedAutomatedSend(runtime);
+
+    const response = await POST(
+      signRequest(
+        automatedEmailEvent("bounce.json", {
+          templateId,
+          sendId: "6f1c2f4e-8a0b-4c7d-9e2f-1a2b3c4d5e6f",
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await listDeadLetters(runtime)).toHaveLength(1);
   });
 
   it("records scanner clicks as bot activity via machine user-agent detection", async () => {

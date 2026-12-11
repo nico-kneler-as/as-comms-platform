@@ -268,7 +268,13 @@ export function AutomatedEmailSendLogContent({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const statuses = ["sent", "duplicate", "held", "failed"] as const;
+  const statuses = [
+    "sent",
+    "duplicate",
+    "held",
+    "failed",
+    "suppressed",
+  ] as const;
   const total =
     data.sendCounts.received +
     statuses.reduce((sum, status) => sum + data.sendCounts[status], 0);

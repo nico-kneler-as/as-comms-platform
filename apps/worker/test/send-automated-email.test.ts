@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createSendLogRow,
+  createStage5RepositoryBundle,
   createTemplate,
   getSendLogRow,
   publishTemplate,
@@ -173,6 +174,7 @@ function createTask(
       projects: context.settings.projects,
       salesforceClient: input.salesforceClient,
       postmarkClient: input.postmarkClient ?? createPostmarkClient(),
+      suppressionList: createStage5RepositoryBundle(context.db).suppressionList,
       ...(input.withdrawLink === undefined ? {} : { withdrawLink: input.withdrawLink }),
       opsAlert,
       now: () => NOW,
@@ -428,6 +430,105 @@ describe("send-automated-email task", () => {
       expect(message?.TextBody).not.toContain("/w/w1.");
     },
   );
+
+  it("does not send to a suppressed address and records why, without an alert", async () => {
+    if (context === null) {
+      throw new Error("Expected test context.");
+    }
+
+    await createStage5RepositoryBundle(context.db).suppressionList.upsertFromBounce(
+      "ADA@example.org",
+      "complaint",
+      "postmark-event-1",
+      new Date("2026-08-01T00:00:00.000Z"),
+    );
+    const template = await seedTemplate(context, { active: true });
+    const send = await seedSend(context, template.id);
+    const postmarkClient = createPostmarkClient();
+    const { task, opsAlert } = createTask(context, {
+      salesforceClient: createSalesforceClient(),
+      postmarkClient,
+    });
+
+    await task({ sendId: send.id }, {} as never);
+
+    const processed = await getSendLogRow(context.db, send.id);
+    expect(processed).toMatchObject({
+      status: "suppressed",
+      statusReason: "suppressed:complaint",
+      providerMessageId: null,
+      ledgerEventId: null,
+    });
+    expect(processed?.renderedPreview?.subject).toBe("Welcome Ada");
+    expect(postmarkClient.sendBatch).not.toHaveBeenCalled();
+    expect(opsAlert.send).not.toHaveBeenCalled();
+
+    // A suppressed send is final: running the job again does nothing.
+    await task({ sendId: send.id }, {} as never);
+    expect(postmarkClient.sendBatch).not.toHaveBeenCalled();
+  });
+
+  it("still sends when the address was suppressed only after this moment", async () => {
+    if (context === null) {
+      throw new Error("Expected test context.");
+    }
+
+    await createStage5RepositoryBundle(context.db).suppressionList.upsertFromBounce(
+      "ada@example.org",
+      "hard_bounce",
+      "postmark-event-2",
+      new Date("2026-09-30T00:00:00.000Z"),
+    );
+    const template = await seedTemplate(context, { active: true });
+    const send = await seedSend(context, template.id);
+    const postmarkClient = createPostmarkClient();
+    const { task } = createTask(context, {
+      salesforceClient: createSalesforceClient(),
+      postmarkClient,
+    });
+
+    await task({ sendId: send.id }, {} as never);
+
+    expect(postmarkClient.sendBatch).toHaveBeenCalledTimes(1);
+    await expect(getSendLogRow(context.db, send.id)).resolves.toMatchObject({
+      status: "sent",
+    });
+  });
+
+  it("records Postmark's inactive-recipient refusal as suppressed, without an alert", async () => {
+    if (context === null) {
+      throw new Error("Expected test context.");
+    }
+
+    const template = await seedTemplate(context, { active: true });
+    const send = await seedSend(context, template.id);
+    const postmarkClient = {
+      sendBatch: vi.fn().mockResolvedValue({
+        results: [
+          {
+            ErrorCode: 406,
+            Message: "You tried to send to recipient(s) that have been marked as inactive.",
+            MessageID: "",
+            SubmittedAt: "2026-08-31T12:01:00.000Z",
+            To: "ada@example.org",
+          },
+        ],
+      }),
+    };
+    const { task, opsAlert } = createTask(context, {
+      salesforceClient: createSalesforceClient(),
+      postmarkClient,
+    });
+
+    await task({ sendId: send.id }, {} as never);
+
+    await expect(getSendLogRow(context.db, send.id)).resolves.toMatchObject({
+      status: "suppressed",
+      statusReason: "suppressed:inactive_recipient",
+      providerMessageId: null,
+    });
+    expect(opsAlert.send).not.toHaveBeenCalled();
+  });
 
   it("sends normally without a withdraw link when link configuration is null", async () => {
     if (context === null) throw new Error("Expected test context.");
