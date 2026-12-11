@@ -20,6 +20,7 @@ import type { OrgSenderRecord } from "@as-comms/contracts";
 
 import {
   createAutomatedEmailWebRepository,
+  createExternalSendWebRepository,
   setStage1WebRuntimeForTests,
   type Stage1WebRuntime,
 } from "./stage1-runtime";
@@ -72,6 +73,11 @@ export async function createStage1WebTestRuntime(): Promise<Stage1WebTestRuntime
       normalization: context.normalization,
     }),
     automatedEmails: createAutomatedEmailWebRepository(
+      context.db as unknown as NonNullable<
+        Stage1WebRuntime["connection"]
+      >["db"],
+    ),
+    externalSends: createExternalSendWebRepository(
       context.db as unknown as NonNullable<
         Stage1WebRuntime["connection"]
       >["db"],

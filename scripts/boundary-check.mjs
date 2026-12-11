@@ -150,7 +150,8 @@ function isAllowedWorkspaceImport(scope, relativeFile, specifier) {
       relativeFile ===
         "apps/web/src/server/broadcasts/object-store-runtime.ts" ||
       relativeFile ===
-        "apps/web/src/server/automated-email/postmark-test-send.ts") &&
+        "apps/web/src/server/automated-email/postmark-test-send.ts" ||
+      relativeFile === "apps/web/src/server/external-send/service.ts") &&
     specifier === "@as-comms/integrations"
   ) {
     // Composition roots for provider-backed server sends/uploads. They read
