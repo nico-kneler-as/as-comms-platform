@@ -3,10 +3,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import {
+  applyExternalSendWebhookEvent,
   campaignTimelineSummary,
   classifyBroadcastActivity,
   classifyPostmarkMessageOrigin,
   createStage1PersistenceService,
+  isDeliveredPostmarkBounceType,
+  postmarkSuppressionReason,
+  toExternalSendWebhookEvent,
   type CanonicalEventRecord,
   type IdentityResolutionCase,
 } from "@as-comms/domain";
@@ -96,31 +100,17 @@ function toAudienceEventStatus(event: PostmarkWebhookEvent): DeliveryStatus {
   }
 }
 
+// Suppress only spam complaints and addresses Postmark itself deactivated
+// (hard bounces, bad addresses); one rule for every Houston send.
 function toBounceReason(event: PostmarkWebhookEvent): SuppressionReason | null {
-  if (event.RecordType === "SpamComplaint") {
-    return "complaint";
-  }
-
-  if (event.RecordType !== "Bounce") {
-    return null;
-  }
-
-  // Suppress only addresses Postmark itself deactivated (hard bounces, bad
-  // addresses). Soft bounces, Gmail rate limits (SpamNotification) and DNS or
-  // transient errors are temporary, so the address stays sendable.
-  return event.Inactive ? "hard_bounce" : null;
+  return postmarkSuppressionReason({
+    recordType: event.RecordType,
+    inactive:
+      event.RecordType === "Bounce" || event.RecordType === "SpamComplaint"
+        ? event.Inactive
+        : false,
+  });
 }
-
-// Postmark reports these as Bounce records, but the message was delivered
-// (an out-of-office reply, a subscribe request), so they must not count as one.
-const DELIVERED_BOUNCE_TYPES = new Set([
-  "AutoResponder",
-  "Subscribe",
-  "Unsubscribe",
-  "AddressChange",
-  "ChallengeVerification",
-  "OpenRelayTest",
-]);
 
 function buildProviderRecordType(event: PostmarkWebhookEvent): string {
   return `postmark_webhook_${event.RecordType.toLowerCase()}`;
@@ -547,7 +537,7 @@ async function processEvent(
     return "processed";
   }
 
-  if (event.RecordType === "Bounce" && DELIVERED_BOUNCE_TYPES.has(event.Type)) {
+  if (event.RecordType === "Bounce" && isDeliveredPostmarkBounceType(event.Type)) {
     return "processed";
   }
 
@@ -587,6 +577,36 @@ async function processEvent(
       });
     }
     return "processed";
+  }
+
+  // An email another system (Endurance) sent through Houston's send API:
+  // delivery status on its send row, and hard bounces and complaints on the
+  // suppression list. An unknown send id falls through to the dead letter.
+  if (origin?.kind === "external_send") {
+    const result = await applyExternalSendWebhookEvent(
+      {
+        sends: runtime.externalSends,
+        suppressionList: runtime.campaigns.suppressionList,
+        now: () => new Date(),
+      },
+      toExternalSendWebhookEvent(event, origin.externalSendId),
+    );
+    if (result.handled) {
+      if (
+        event.RecordType === "SpamComplaint" &&
+        result.send.contactId !== null
+      ) {
+        await writeSpamComplaintReview({
+          runtime,
+          sourceEvidenceId,
+          contactId: result.send.contactId,
+          recipient: event.Recipient,
+          explanation:
+            "Postmark spam complaint received for an email Endurance sent through Houston. Review before any future outreach.",
+        });
+      }
+      return "processed";
+    }
   }
 
   try {

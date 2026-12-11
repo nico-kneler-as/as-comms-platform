@@ -158,6 +158,54 @@ async function seedAutomatedSend(runtime: Stage1WebTestRuntime) {
   return { templateId: template.id, sendId: send.id };
 }
 
+function externalSendEvent(
+  fixture: "bounce.json" | "spam-complaint.json" | "delivery.json",
+  externalSendId: string,
+): string {
+  const event = loadFixturePayload(fixture) as Record<string, unknown>;
+  return JSON.stringify({
+    ...event,
+    Metadata: {
+      externalSendId,
+      externalSender: "endurance-staging",
+      messageLogId: "1",
+    },
+  });
+}
+
+// An email Endurance sent through the send API, matched to a contact.
+async function seedExternalSend(runtime: Stage1WebTestRuntime) {
+  await seedAutomatedSend(runtime);
+  const sends = runtime.runtime.externalSends;
+  await sends.upsertSender({
+    id: "endurance-staging",
+    system: "endurance",
+    environment: "staging",
+    recipientAllowlist: ["john@example.com"],
+  });
+  const claim = await sends.claim({
+    senderId: "endurance-staging",
+    idempotencyKey: "endurance:staging:message_log:1",
+    requestHash: "hash",
+    projectKey: "twbp",
+    projectId: "project-automated",
+    category: "lifecycle",
+    messageKey: "training_reminder",
+    recipientEmail: "john@example.com",
+    salesforceContactId: null,
+    subject: "Training reminder",
+    textBody: "Hello",
+    at: new Date("2026-05-15T12:00:00.000Z"),
+  });
+  if (!claim.claimed) throw new Error("Expected a claimed send.");
+  await sends.setContact(
+    claim.record.id,
+    { contactId: "contact-automated", contactMatch: "matched" },
+    new Date("2026-05-15T12:00:00.000Z"),
+  );
+  return claim.record.id;
+}
+
 async function listDeadLetters(runtime: Stage1WebTestRuntime) {
   return runtime.context.db.select().from(postmarkWebhookDeadLetter);
 }
@@ -726,6 +774,92 @@ describe("Postmark webhook route handler", () => {
 
     expect(response.status).toBe(200);
     expect(await listDeadLetters(runtime)).toHaveLength(1);
+  });
+
+  describe("emails another system sent through the send API", () => {
+    it("records a delivery on the send without a dead letter", async () => {
+      if (runtime === null) throw new Error("Runtime not initialized.");
+      const sendId = await seedExternalSend(runtime);
+
+      const response = await POST(
+        signRequest(externalSendEvent("delivery.json", sendId)),
+      );
+
+      expect(response.status).toBe(200);
+      await expect(
+        runtime.runtime.externalSends.findById(sendId),
+      ).resolves.toMatchObject({ deliveryStatus: "delivered" });
+      expect(await listDeadLetters(runtime)).toHaveLength(0);
+    });
+
+    it("marks a hard bounce bounced and suppresses the address", async () => {
+      if (runtime === null) throw new Error("Runtime not initialized.");
+      const sendId = await seedExternalSend(runtime);
+
+      const response = await POST(
+        signRequest(externalSendEvent("bounce.json", sendId)),
+      );
+
+      expect(response.status).toBe(200);
+      await expect(
+        runtime.runtime.externalSends.findById(sendId),
+      ).resolves.toMatchObject({ deliveryStatus: "bounced" });
+      await expect(
+        requireCampaigns().suppressionList.findActive(
+          "john@example.com",
+          new Date("2099-01-01T00:00:00Z"),
+        ),
+      ).resolves.toMatchObject({ reason: "hard_bounce" });
+      expect(await listDeadLetters(runtime)).toHaveLength(0);
+    });
+
+    it("suppresses a spam complaint and opens a review for the contact", async () => {
+      if (runtime === null) throw new Error("Runtime not initialized.");
+      const sendId = await seedExternalSend(runtime);
+
+      const response = await POST(
+        signRequest(externalSendEvent("spam-complaint.json", sendId)),
+      );
+
+      expect(response.status).toBe(200);
+      await expect(
+        runtime.runtime.externalSends.findById(sendId),
+      ).resolves.toMatchObject({ deliveryStatus: "complained" });
+      await expect(
+        requireCampaigns().suppressionList.findActive(
+          "john@example.com",
+          new Date("2099-01-01T00:00:00Z"),
+        ),
+      ).resolves.toMatchObject({ reason: "complaint" });
+      const reviews =
+        await runtime.context.repositories.identityResolutionQueue.listOpenByContactId(
+          "contact-automated",
+        );
+      expect(
+        reviews.some((row) => row.explanation.includes("Endurance")),
+      ).toBe(true);
+      expect(await listDeadLetters(runtime)).toHaveLength(0);
+    });
+
+    it("still dead-letters an event whose send id matches no send", async () => {
+      if (runtime === null) throw new Error("Runtime not initialized.");
+      await seedExternalSend(runtime);
+
+      const response = await POST(
+        signRequest(
+          externalSendEvent("bounce.json", "6f1c2f4e-8a0b-4c7d-9e2f-1a2b3c4d5e6f"),
+        ),
+      );
+
+      expect(response.status).toBe(200);
+      expect(await listDeadLetters(runtime)).toHaveLength(1);
+      await expect(
+        requireCampaigns().suppressionList.isSuppressed(
+          "john@example.com",
+          new Date("2099-01-01T00:00:00Z"),
+        ),
+      ).resolves.toBe(false);
+    });
   });
 
   it("records scanner clicks as bot activity via machine user-agent detection", async () => {
