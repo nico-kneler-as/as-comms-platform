@@ -65,10 +65,7 @@ export function createExternalEmailSendServiceForRuntime(
       findProject: (senderId, projectKey) =>
         sends.findSenderProject(senderId, projectKey),
     },
-    sendability: {
-      suppressionList: runtime.campaigns.suppressionList,
-      contactConsent: runtime.campaigns.contactConsent,
-    },
+    suppression: { suppressionList: runtime.campaigns.suppressionList },
     contacts: {
       resolve: (input) =>
         resolveExternalRecipientContact(persistence.repositories, input),

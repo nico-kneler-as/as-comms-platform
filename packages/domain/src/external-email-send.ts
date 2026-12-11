@@ -9,10 +9,7 @@ import type {
   ExternalSenderRecord,
 } from "@as-comms/contracts";
 
-import {
-  checkExternalEmailSendability,
-  type ExternalEmailSendabilityPorts,
-} from "./external-email-sendability.js";
+import { checkSendSuppression, type SendSuppressionPorts } from "./send-suppression.js";
 import { authorizeExternalSend } from "./external-sender-auth.js";
 
 /**
@@ -20,7 +17,7 @@ import { authorizeExternalSend } from "./external-sender-auth.js";
  * narrow ports so it is tested without HTTP or a database.
  *
  * Order of work for `send`:
- *   registry → claim the key → contact → sendability → Postmark → timeline.
+ *   registry → claim the key → contact → suppression list → Postmark → timeline.
  *
  * At most once: the key is claimed (`sending`) before Postmark is called.
  * Postmark is called once, never retried. An answer Houston cannot read
@@ -162,7 +159,13 @@ export interface ExternalEmailSendServicePorts {
       projectKey: string,
     ): Promise<ExternalSenderProjectRecord | null>;
   };
-  readonly sendability: ExternalEmailSendabilityPorts;
+  /**
+   * Only Houston's suppression list (hard bounce, third soft bounce, spam
+   * complaint, manual block) stops these emails. There is no unsubscribe:
+   * the way out is the sender's "Remove me from the project" (PRD #784,
+   * decision 2). A project broadcast unsubscribe stops broadcasts only.
+   */
+  readonly suppression: SendSuppressionPorts;
   readonly contacts: {
     resolve(input: {
       readonly email: string;
@@ -316,7 +319,7 @@ export function createExternalEmailSendService(
     recipientEmail: string,
     progress: { postmarkCalled: boolean },
   ): Promise<ExternalEmailOutcome> {
-    // Contact first: the project opt-out and the timeline both need it.
+    // The contact is recorded on the row and used for the timeline.
     let contactId: string | null = null;
     if (request.category === "lifecycle") {
       const contact = await ports.contacts.resolve({
@@ -331,17 +334,14 @@ export function createExternalEmailSendService(
       );
     }
 
-    const sendability = await checkExternalEmailSendability(ports.sendability, {
+    const suppression = await checkSendSuppression(ports.suppression, {
       email: recipientEmail,
-      category: request.category,
-      projectId: record.projectId,
-      contactId,
       at: ports.now(),
     });
-    if (!sendability.allowed) {
+    if (suppression.suppressed) {
       const finished = await finish(record, {
         status: "suppressed",
-        reason: sendability.reason,
+        reason: suppression.reason,
       });
       return externalEmailOutcomeFromRecord(finished);
     }
