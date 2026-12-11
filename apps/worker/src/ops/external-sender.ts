@@ -8,6 +8,8 @@ import {
   createStage5RepositoryBundle,
   findExternalEmailSendById,
   findExternalSenderById,
+  findListedSuppressionEmails,
+  insertCopiedSuppressionIfAbsent,
   listPendingExternalSendDeadLetters,
   recordExternalEmailSendDelivery,
   insertExternalSenderKey,
@@ -20,10 +22,15 @@ import {
 import {
   applyExternalSendWebhookEvent,
   classifyPostmarkMessageOrigin,
+  copyPostmarkSuppressions,
   generateExternalSenderKey,
   hashExternalSenderKey,
   toExternalSendWebhookEvent,
 } from "@as-comms/domain";
+import {
+  createPostmarkSuppressionsClient,
+  POSTMARK_SUPPRESSION_BATCH_SIZE,
+} from "@as-comms/integrations";
 
 /**
  * Sets up callers of the send API for external systems (PRD #784 step 2).
@@ -37,6 +44,7 @@ import {
  *   pause | resume --sender endurance-staging
  *   show         --sender endurance-staging
  *   replay-webhooks [--apply]
+ *   copy-suppressions [--apply] [--source-stream outbound] [--houston-stream outbound]
  *
  * `issue-key` prints the key once. Houston stores only its hash, so a lost
  * key is revoked and a new one issued. At most two keys are active per
@@ -48,6 +56,13 @@ import {
  * is a dry run unless `--apply` is given, and prints counts only. Replayed
  * rows are marked `retried`. A spam complaint replayed here gets no contact
  * review task (the live webhook writes one); the count says if any did.
+ *
+ * `copy-suppressions` copies the suppressions on Endurance's Postmark server
+ * (PRD #784 step 5) into Houston's suppression list, keeping the reason (hard
+ * bounce, spam complaint, manual), and onto Houston's transactional stream as
+ * manual suppressions. It reads ENDURANCE_POSTMARK_SERVER_TOKEN and
+ * POSTMARK_SERVER_TOKEN. A dry run unless `--apply` is given; counts only;
+ * safe to run again (the PRD runs it again right after cutover).
  */
 
 const MAX_ACTIVE_KEYS = 2;
@@ -81,6 +96,8 @@ async function main(): Promise<void> {
       label: { type: "string" },
       "key-id": { type: "string" },
       apply: { type: "boolean", default: false },
+      "source-stream": { type: "string" },
+      "houston-stream": { type: "string" },
     },
   });
 
@@ -241,9 +258,47 @@ async function main(): Promise<void> {
         console.log(JSON.stringify({ apply, ...counts }));
         return;
       }
+      case "copy-suppressions": {
+        const sourceToken = process.env.ENDURANCE_POSTMARK_SERVER_TOKEN?.trim() ?? "";
+        const houstonToken = process.env.POSTMARK_SERVER_TOKEN?.trim() ?? "";
+        if (sourceToken.length === 0 || houstonToken.length === 0) {
+          throw new Error(
+            "ENDURANCE_POSTMARK_SERVER_TOKEN and POSTMARK_SERVER_TOKEN are both required.",
+          );
+        }
+        const sourceStream = values["source-stream"]?.trim() ?? "outbound";
+        const houstonStream =
+          values["houston-stream"]?.trim() ??
+          process.env.POSTMARK_TRANSACTIONAL_STREAM_ID?.trim() ??
+          "outbound";
+        const source = createPostmarkSuppressionsClient({ serverToken: sourceToken });
+        const houston = createPostmarkSuppressionsClient({ serverToken: houstonToken });
+        const counts = await copyPostmarkSuppressions(
+          {
+            source: { dump: () => source.dump(sourceStream) },
+            houstonStream: {
+              dump: () => houston.dump(houstonStream),
+              suppress: (emails) => houston.suppress(houstonStream, emails),
+              batchSize: POSTMARK_SUPPRESSION_BATCH_SIZE,
+            },
+            houstonList: {
+              findListed: (emails) => findListedSuppressionEmails(db, emails),
+              insertIfAbsent: (entry) =>
+                insertCopiedSuppressionIfAbsent(db, {
+                  ...entry,
+                  notes: "Copied from Endurance's Postmark server (PRD #784).",
+                  at: new Date(),
+                }),
+            },
+          },
+          { apply: values.apply },
+        );
+        console.log(JSON.stringify({ sourceStream, houstonStream, ...counts }));
+        return;
+      }
       default:
         throw new Error(
-          "Usage: external-sender <configure|map-project|issue-key|revoke-key|pause|resume|show|replay-webhooks> [options]",
+          "Usage: external-sender <configure|map-project|issue-key|revoke-key|pause|resume|show|replay-webhooks|copy-suppressions> [options]",
         );
     }
   } finally {
