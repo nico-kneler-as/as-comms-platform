@@ -21,6 +21,18 @@ import {
   getSendLogRow,
   getLastReceivedAtByTemplateIds,
   getSendStatusCountsByTemplateId,
+  claimExternalEmailSend,
+  findExternalEmailSendByKey,
+  findExternalSenderByKeyHash,
+  findExternalSenderProject,
+  finishExternalEmailSend,
+  insertExternalSenderKey,
+  markStaleExternalEmailSendUnknown,
+  reclaimRefusedExternalEmailSend,
+  setExternalEmailSendContact,
+  setExternalSenderPaused,
+  upsertExternalSender,
+  upsertExternalSenderProject,
   resetHeldSendToReceived,
   getTemplateById,
   findLatestPublishedByKind,
@@ -107,6 +119,7 @@ export interface Stage1WebRuntime {
   readonly automatedEmails: ReturnType<
     typeof createAutomatedEmailWebRepository
   >;
+  readonly externalSends: ReturnType<typeof createExternalSendWebRepository>;
 }
 
 export interface Stage1WebTransaction {
@@ -166,6 +179,47 @@ function createRuntime(): Stage1WebRuntime {
     timelinePresentation: createStage1TimelinePresentationService(repositories),
     internalNotes,
     automatedEmails: createAutomatedEmailWebRepository(connection.db),
+    externalSends: createExternalSendWebRepository(connection.db),
+  };
+}
+
+/** The send API for external systems (PRD #784 step 2). */
+export function createExternalSendWebRepository(
+  db: NonNullable<Stage1WebRuntime["connection"]>["db"],
+) {
+  return {
+    findSenderByKeyHash: (keyHash: string) =>
+      findExternalSenderByKeyHash(db, keyHash),
+    findSenderProject: (senderId: string, projectKey: string) =>
+      findExternalSenderProject(db, senderId, projectKey),
+    claim: (input: Parameters<typeof claimExternalEmailSend>[1]) =>
+      claimExternalEmailSend(db, input),
+    findByKey: (senderId: string, idempotencyKey: string) =>
+      findExternalEmailSendByKey(db, senderId, idempotencyKey),
+    reclaimRefused: (id: string, at: Date) =>
+      reclaimRefusedExternalEmailSend(db, id, at),
+    markStaleUnknown: (id: string, claimedBefore: Date, at: Date) =>
+      markStaleExternalEmailSendUnknown(db, id, claimedBefore, at),
+    finish: (
+      id: string,
+      input: Parameters<typeof finishExternalEmailSend>[2],
+      at: Date,
+    ) => finishExternalEmailSend(db, id, input, at),
+    setContact: (
+      id: string,
+      input: Parameters<typeof setExternalEmailSendContact>[2],
+      at: Date,
+    ) => setExternalEmailSendContact(db, id, input, at),
+    // Set-up writes; the ops script is the production path for these.
+    upsertSender: (input: Parameters<typeof upsertExternalSender>[1]) =>
+      upsertExternalSender(db, input),
+    upsertSenderProject: (
+      input: Parameters<typeof upsertExternalSenderProject>[1],
+    ) => upsertExternalSenderProject(db, input),
+    insertSenderKey: (input: Parameters<typeof insertExternalSenderKey>[1]) =>
+      insertExternalSenderKey(db, input),
+    setSenderPaused: (senderId: string, paused: boolean) =>
+      setExternalSenderPaused(db, senderId, paused),
   };
 }
 

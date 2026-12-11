@@ -136,22 +136,30 @@ export async function recordExternalAutomatedEmail(
     readonly now?: () => Date;
   },
   email: ExternalAutomatedEmail,
+  options: {
+    /** A contact the caller already matched; skips matching by email. */
+    readonly contactId?: string;
+  } = {},
 ): Promise<ExternalAutomatedEmailResult> {
-  const [resolution] = await resolveContactsByEmail({
-    normalizedEmails: [email.recipientEmail],
-    repositories: deps.persistence.repositories,
-  });
-  if (resolution === undefined || resolution.status === "no_contact_match") {
-    return { outcome: "no_contact", contactId: null };
+  let contactId: string;
+  if (options.contactId !== undefined) {
+    contactId = options.contactId;
+  } else {
+    const [resolution] = await resolveContactsByEmail({
+      normalizedEmails: [email.recipientEmail],
+      repositories: deps.persistence.repositories,
+    });
+    if (resolution === undefined || resolution.status === "no_contact_match") {
+      return { outcome: "no_contact", contactId: null };
+    }
+    if (
+      resolution.status === "ambiguous_match" ||
+      resolution.contactId === null
+    ) {
+      return { outcome: "ambiguous_contact", contactId: null };
+    }
+    contactId = resolution.contactId;
   }
-  if (
-    resolution.status === "ambiguous_match" ||
-    resolution.contactId === null
-  ) {
-    return { outcome: "ambiguous_contact", contactId: null };
-  }
-
-  const contactId = resolution.contactId;
   const receivedAt = (deps.now?.() ?? new Date()).toISOString();
   const key = `${email.senderSystem}-email:${email.providerMessageId}`;
   const sourceEvidenceId = `source:${key}`;
@@ -232,4 +240,42 @@ export async function recordExternalAutomatedEmail(
       eventWrite.outcome === "duplicate" ? "already_recorded" : "recorded",
     contactId: eventWrite.record.contactId,
   };
+}
+
+/**
+ * The Houston contact an external email is for: the Salesforce Contact id
+ * first, when the sender knows it (the address may differ from Houston's
+ * primary email), then the recipient's email.
+ */
+export async function resolveExternalRecipientContact(
+  repositories: Stage1PersistenceService["repositories"],
+  input: {
+    readonly email: string;
+    readonly salesforceContactId: string | null;
+  },
+): Promise<
+  | { readonly status: "matched"; readonly contactId: string }
+  | { readonly status: "no_contact" }
+  | { readonly status: "ambiguous_contact" }
+> {
+  const salesforceContactId = input.salesforceContactId?.trim() ?? "";
+  if (salesforceContactId.length > 0) {
+    const contact =
+      await repositories.contacts.findBySalesforceContactId(salesforceContactId);
+    if (contact !== null) {
+      return { status: "matched", contactId: contact.id };
+    }
+  }
+
+  const [resolution] = await resolveContactsByEmail({
+    normalizedEmails: [input.email.trim().toLowerCase()],
+    repositories,
+  });
+  if (resolution === undefined || resolution.status === "no_contact_match") {
+    return { status: "no_contact" };
+  }
+  if (resolution.status === "ambiguous_match" || resolution.contactId === null) {
+    return { status: "ambiguous_contact" };
+  }
+  return { status: "matched", contactId: resolution.contactId };
 }

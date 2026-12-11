@@ -12,12 +12,14 @@ import {
   buildAutomatedEmailSampleValues,
   renderAutomatedEmail,
 } from "@as-comms/domain";
-import { isPostmarkOutcomeUnknown } from "@as-comms/integrations";
 import { z } from "zod";
 
 import type { UiError, UiSuccess } from "@/src/server/ui-result";
 import { requireVolunteerSession } from "@/src/server/auth/workspace-access";
-import { getAutomatedEmailTestSendRuntime } from "@/src/server/automated-email/postmark-test-send";
+import {
+  getAutomatedEmailTestSendRuntime,
+  isPostmarkOutcomeUnknown,
+} from "@/src/server/automated-email/postmark-test-send";
 import { revalidateAutomatedEmailViews } from "@/src/server/settings/revalidate";
 import { getStage1WebRuntime } from "@/src/server/stage1-runtime";
 import { enqueueAutomatedEmailSendJob } from "@/src/server/automated-email/enqueue";

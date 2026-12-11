@@ -2607,3 +2607,128 @@ export const salesforceContactStates = pgTable(
       .where(sql`${table.hasOptedOutOfEmail}`),
   ],
 );
+
+// PRD #784 step 2: the send API for external systems (Endurance first).
+export const externalSenders = pgTable(
+  "external_senders",
+  {
+    id: text("id").primaryKey(),
+    system: text("system").notNull(),
+    environment: text("environment").notNull(),
+    paused: boolean("paused").notNull().default(false),
+    recipientAllowlist: text("recipient_allowlist").array(),
+    createdAt: createdAtColumn,
+    updatedAt: updatedAtColumn,
+  },
+  (table) => [
+    check("external_senders_system_check", sql`${table.system} IN ('endurance')`),
+    check(
+      "external_senders_environment_check",
+      sql`${table.environment} IN ('staging', 'production')`,
+    ),
+    check(
+      "external_senders_staging_allowlist_check",
+      sql`${table.environment} = 'production' OR ${table.recipientAllowlist} IS NOT NULL`,
+    ),
+  ],
+);
+
+export const externalSenderKeys = pgTable(
+  "external_sender_keys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    senderId: text("sender_id")
+      .notNull()
+      .references(() => externalSenders.id, { onDelete: "cascade" }),
+    keyHash: text("key_hash").notNull(),
+    label: text("label").notNull(),
+    createdAt: createdAtColumn,
+    revokedAt: timestamp("revoked_at", { mode: "date", withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("external_sender_keys_key_hash_unique").on(table.keyHash),
+    index("external_sender_keys_sender_idx").on(table.senderId),
+  ],
+);
+
+export const externalSenderProjects = pgTable(
+  "external_sender_projects",
+  {
+    senderId: text("sender_id")
+      .notNull()
+      .references(() => externalSenders.id, { onDelete: "cascade" }),
+    projectKey: text("project_key").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projectDimensions.projectId, { onDelete: "restrict" }),
+    allowedFrom: text("allowed_from").array().notNull(),
+    allowedReplyTo: text("allowed_reply_to").array().notNull(),
+    createdAt: createdAtColumn,
+    updatedAt: updatedAtColumn,
+  },
+  (table) => [
+    primaryKey({
+      name: "external_sender_projects_pk",
+      columns: [table.senderId, table.projectKey],
+    }),
+  ],
+);
+
+export const externalEmailSends = pgTable(
+  "external_email_sends",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    senderId: text("sender_id")
+      .notNull()
+      .references(() => externalSenders.id, { onDelete: "restrict" }),
+    idempotencyKey: text("idempotency_key").notNull(),
+    requestHash: text("request_hash").notNull(),
+    projectKey: text("project_key").notNull(),
+    projectId: text("project_id").notNull(),
+    category: text("category").notNull(),
+    messageKey: text("message_key").notNull(),
+    recipientEmail: text("recipient_email").notNull(),
+    salesforceContactId: text("salesforce_contact_id"),
+    contactId: text("contact_id"),
+    contactMatch: text("contact_match"),
+    status: text("status").notNull(),
+    reason: text("reason"),
+    providerMessageId: text("provider_message_id"),
+    submittedAt: timestamp("submitted_at", { mode: "date", withTimezone: true }),
+    deliveryStatus: text("delivery_status"),
+    deliveryAt: timestamp("delivery_at", { mode: "date", withTimezone: true }),
+    subject: text("subject").notNull(),
+    textBody: text("text_body").notNull(),
+    createdAt: createdAtColumn,
+    updatedAt: updatedAtColumn,
+  },
+  (table) => [
+    uniqueIndex("external_email_sends_sender_key_unique").on(
+      table.senderId,
+      table.idempotencyKey,
+    ),
+    check(
+      "external_email_sends_category_check",
+      sql`${table.category} IN ('lifecycle', 'staff_test', 'ops')`,
+    ),
+    check(
+      "external_email_sends_status_check",
+      sql`${table.status} IN ('sending', 'sent', 'suppressed', 'refused', 'unknown_outcome')`,
+    ),
+    check(
+      "external_email_sends_contact_match_check",
+      sql`${table.contactMatch} IS NULL OR ${table.contactMatch} IN ('matched', 'no_contact', 'ambiguous_contact', 'not_recorded')`,
+    ),
+    check(
+      "external_email_sends_delivery_status_check",
+      sql`${table.deliveryStatus} IS NULL OR ${table.deliveryStatus} IN ('delivered', 'bounced', 'complained')`,
+    ),
+    index("external_email_sends_status_updated_idx").on(
+      table.status,
+      table.updatedAt,
+    ),
+    index("external_email_sends_provider_message_idx").on(
+      table.providerMessageId,
+    ),
+  ],
+);
