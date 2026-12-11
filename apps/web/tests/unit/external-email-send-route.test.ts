@@ -195,6 +195,23 @@ describe("external email send API", () => {
     expect(await lookup.json()).toEqual({ ...firstBody, delivery: null });
   });
 
+  it("still sends to a volunteer who unsubscribed from the project's broadcasts", async () => {
+    if (runtime === null) throw new Error("no runtime");
+    // PRD #784 decision 2: Endurance emails have no unsubscribe. A project
+    // broadcast unsubscribe stops broadcasts only.
+    await runtime.runtime.campaigns.contactConsent.recordOptOut(
+      CONTACT_ID,
+      { type: "project", id: "project-twbp" },
+      "recipient_click",
+    );
+
+    const response = await post(apiKey, body());
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "sent" });
+    expect(postmarkCalls).toHaveLength(1);
+  });
+
   it("answers 409 for the same key with a different body", async () => {
     await post(apiKey, body());
     const reused = await post(apiKey, body({ subject: "Changed" }));
