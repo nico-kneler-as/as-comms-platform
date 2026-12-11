@@ -9,7 +9,8 @@ const createPostmarkClientMock = vi.hoisted(() => vi.fn());
 const sendBatchMock = vi.hoisted(() => vi.fn());
 const verifyTurnstileMock = vi.hoisted(() => vi.fn());
 
-vi.mock("@as-comms/integrations", () => ({
+vi.mock("@as-comms/integrations", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createPostmarkClient: createPostmarkClientMock,
 }));
 
@@ -509,7 +510,31 @@ describe("newsletter subscribe route handler", () => {
     expect(subscriber?.status).toBe("subscribed");
     expect(consoleErrorSpy).toHaveBeenCalledWith(
       "Newsletter welcome email failed.",
-      { requestId: expect.any(String) as unknown },
+      { requestId: expect.any(String) as unknown, outcome: "failed" },
+    );
+  });
+
+  it("logs an unknown welcome outcome and sends it only once", async () => {
+    sendBatchMock.mockRejectedValueOnce(
+      // Shape of the Postmark client's error when no answer arrived.
+      Object.assign(new Error("Postmark request timed out."), {
+        outcome: "unknown",
+      }),
+    );
+
+    const response = await POST(
+      buildPostRequest({
+        email: "welcome-unknown@example.com",
+        firstName: "Welcome",
+        website: "",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(sendBatchMock).toHaveBeenCalledTimes(1);
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      "Newsletter welcome email failed.",
+      { requestId: expect.any(String) as unknown, outcome: "unknown" },
     );
   });
 

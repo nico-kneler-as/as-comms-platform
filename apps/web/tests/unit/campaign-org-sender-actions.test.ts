@@ -11,7 +11,8 @@ vi.mock("next/headers", () => ({
   headers: headersMock,
 }));
 
-vi.mock("@as-comms/integrations", () => ({
+vi.mock("@as-comms/integrations", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createPostmarkClient: createPostmarkClientMock,
 }));
 
@@ -202,6 +203,32 @@ describe("campaign org-sender actions", () => {
       });
     },
   );
+
+  it("does not invite a retry when Postmark never confirmed the test send", async () => {
+    if (runtime === null) {
+      throw new Error("Expected runtime.");
+    }
+
+    await seedNewsletterRun(runtime, {
+      launchType: "normal_email",
+      runId: "run-unconfirmed",
+    });
+    sendBatchMock.mockRejectedValueOnce(
+      // Shape of the Postmark client's error when no answer arrived.
+      Object.assign(new Error("Postmark request timed out."), {
+        outcome: "unknown",
+      }),
+    );
+
+    const result = await testSend("run-unconfirmed", "recipient@example.org");
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: "campaign_test_send_unconfirmed",
+    });
+    expect(result).not.toHaveProperty("retryable");
+    expect(sendBatchMock).toHaveBeenCalledTimes(1);
+  });
 
   it("unpublishes and republishes a rendered web version with the current user", async () => {
     if (runtime === null) {

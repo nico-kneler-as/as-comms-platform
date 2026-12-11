@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createPostmarkClient } from "../src/providers/postmark.js";
+import {
+  createPostmarkClient,
+  isPostmarkOutcomeUnknown,
+  PostmarkProviderError,
+} from "../src/providers/postmark.js";
 
 const TEST_SECRET = "test-webhook-secret";
 const TEST_SERVER_TOKEN = "server-token-12345";
@@ -117,9 +121,26 @@ describe("PostmarkClient — sendBatch", () => {
     expect(sentBody).toHaveLength(1);
   });
 
+  const acceptedResult = {
+    ErrorCode: 0,
+    Message: "OK",
+    MessageID: "pm-message-1",
+    SubmittedAt: "2026-05-16T00:00:00Z",
+    To: "volunteer@example.org",
+  };
+
+  async function captureError(promise: Promise<unknown>): Promise<unknown> {
+    try {
+      await promise;
+    } catch (error) {
+      return error;
+    }
+    throw new Error("Expected the promise to reject.");
+  }
+
   it("preserves custom message headers in the batch payload", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
-      buildResponse({ body: [] }),
+      buildResponse({ body: [acceptedResult] }),
     );
     const client = createPostmarkClient({
       serverToken: TEST_SERVER_TOKEN,
@@ -166,7 +187,7 @@ describe("PostmarkClient — sendBatch", () => {
 
   it("adds the X-AS-Test header and uses the test token when isTest is true", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
-      buildResponse({ body: [] }),
+      buildResponse({ body: [acceptedResult] }),
     );
     const client = createPostmarkClient({
       serverToken: TEST_SERVER_TOKEN,
@@ -212,29 +233,143 @@ describe("PostmarkClient — sendBatch", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("retries 5xx responses up to 3 attempts then throws", async () => {
-    vi.useFakeTimers();
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(buildResponse({ status: 502, body: { Message: "Bad Gateway" } }))
-      .mockResolvedValueOnce(buildResponse({ status: 503, body: { Message: "Try Again" } }))
-      .mockResolvedValue(buildResponse({ status: 500, body: { Message: "Server Error" } }));
-
+  it("sends once and reports an unknown outcome on a 5xx", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      buildResponse({ status: 502, body: { Message: "Bad Gateway" } }),
+    );
     const client = createPostmarkClient({
       serverToken: TEST_SERVER_TOKEN,
       webhookSigningSecret: TEST_SECRET,
       fetchImpl,
     });
 
-    const pending = client.sendBatch({ messages: [buildBatchMessage()] });
-    // Attach the rejection assertion before draining the timers so the
-    // resulting unhandled-rejection chain stays bound to the test.
-    const expectation = expect(pending).rejects.toThrow(/status 500/i);
-    // Drain the retry backoffs (250 + 500 ms).
-    await vi.advanceTimersByTimeAsync(2000);
-    await expectation;
+    const error = await captureError(
+      client.sendBatch({ messages: [buildBatchMessage()] }),
+    );
 
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(error).toBeInstanceOf(PostmarkProviderError);
+    expect(error).toMatchObject({
+      outcome: "unknown",
+      status: 502,
+      retryable: false,
+    });
+    expect((error as Error).message).toMatch(/status 502/i);
+    expect(isPostmarkOutcomeUnknown(error)).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends once and reports an unknown outcome on a timeout", async () => {
+    const timeout = new Error("The operation was aborted due to timeout");
+    timeout.name = "TimeoutError";
+    const fetchImpl = vi.fn<typeof fetch>().mockRejectedValue(timeout);
+    const client = createPostmarkClient({
+      serverToken: TEST_SERVER_TOKEN,
+      webhookSigningSecret: TEST_SECRET,
+      fetchImpl,
+    });
+
+    const error = await captureError(
+      client.sendBatch({ messages: [buildBatchMessage()] }),
+    );
+
+    expect(error).toMatchObject({ outcome: "unknown", retryable: false });
+    expect((error as Error).message).toMatch(/timed out/i);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends once and reports an unknown outcome on a network error", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockRejectedValue(new TypeError("fetch failed"));
+    const client = createPostmarkClient({
+      serverToken: TEST_SERVER_TOKEN,
+      webhookSigningSecret: TEST_SECRET,
+      fetchImpl,
+    });
+
+    const error = await captureError(
+      client.sendBatch({ messages: [buildBatchMessage()] }),
+    );
+
+    expect(isPostmarkOutcomeUnknown(error)).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports an unknown outcome when a 2xx body cannot be read", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response("<html>gateway</html>", { status: 200 }),
+    );
+    const client = createPostmarkClient({
+      serverToken: TEST_SERVER_TOKEN,
+      webhookSigningSecret: TEST_SECRET,
+      fetchImpl,
+    });
+
+    const error = await captureError(
+      client.sendBatch({ messages: [buildBatchMessage()] }),
+    );
+
+    expect(error).toMatchObject({ outcome: "unknown", status: 200 });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports an unknown outcome when the answer does not list one result per message", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      buildResponse({ body: [acceptedResult] }),
+    );
+    const client = createPostmarkClient({
+      serverToken: TEST_SERVER_TOKEN,
+      webhookSigningSecret: TEST_SECRET,
+      fetchImpl,
+    });
+
+    const error = await captureError(
+      client.sendBatch({
+        messages: [buildBatchMessage(), buildBatchMessage()],
+      }),
+    );
+
+    expect(isPostmarkOutcomeUnknown(error)).toBe(true);
+  });
+
+  it("reports a 4xx as a definite rejection", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      buildResponse({ status: 422, body: { ErrorCode: 300, Message: "Invalid" } }),
+    );
+    const client = createPostmarkClient({
+      serverToken: TEST_SERVER_TOKEN,
+      webhookSigningSecret: TEST_SECRET,
+      fetchImpl,
+    });
+
+    const error = await captureError(
+      client.sendBatch({ messages: [buildBatchMessage()] }),
+    );
+
+    expect(error).toMatchObject({
+      outcome: "rejected",
+      status: 422,
+      retryable: false,
+    });
+    expect(isPostmarkOutcomeUnknown(error)).toBe(false);
+  });
+
+  it("marks a 429 rate limit as a rejection that is safe to retry", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      buildResponse({ status: 429, body: { Message: "Too many requests" } }),
+    );
+    const client = createPostmarkClient({
+      serverToken: TEST_SERVER_TOKEN,
+      webhookSigningSecret: TEST_SECRET,
+      fetchImpl,
+    });
+
+    const error = await captureError(
+      client.sendBatch({ messages: [buildBatchMessage()] }),
+    );
+
+    expect(error).toMatchObject({ outcome: "rejected", retryable: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("does not retry 4xx responses", async () => {
@@ -373,5 +508,39 @@ describe("PostmarkClient — getSenderDomainStatus", () => {
       },
     ]);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PostmarkClient — read-only requests keep retrying", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("retries a domain lookup after a 5xx and a network error", async () => {
+    vi.useFakeTimers();
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ Message: "Bad Gateway" }), { status: 502 }),
+      )
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ TotalCount: 0, Domains: [] }), {
+          status: 200,
+        }),
+      );
+    const client = createPostmarkClient({
+      serverToken: TEST_SERVER_TOKEN,
+      webhookSigningSecret: TEST_SECRET,
+      accountToken: TEST_ACCOUNT_TOKEN,
+      fetchImpl,
+    });
+
+    const pending = client.getSenderDomainStatus("adventurescientists.org");
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await expect(pending).resolves.toMatchObject({ status: "unverified" });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 });

@@ -16,7 +16,10 @@ import { z } from "zod";
 
 import type { UiError, UiSuccess } from "@/src/server/ui-result";
 import { requireVolunteerSession } from "@/src/server/auth/workspace-access";
-import { getAutomatedEmailTestSendRuntime } from "@/src/server/automated-email/postmark-test-send";
+import {
+  getAutomatedEmailTestSendRuntime,
+  isPostmarkOutcomeUnknown,
+} from "@/src/server/automated-email/postmark-test-send";
 import { revalidateAutomatedEmailViews } from "@/src/server/settings/revalidate";
 import { getStage1WebRuntime } from "@/src/server/stage1-runtime";
 import { enqueueAutomatedEmailSendJob } from "@/src/server/automated-email/enqueue";
@@ -960,7 +963,13 @@ export async function sendTestAction(input: {
     }
 
     return success({ recipientEmail: parsed.data.recipientEmail });
-  } catch {
+  } catch (error) {
+    if (isPostmarkOutcomeUnknown(error)) {
+      return errorResult(
+        "test_send_unconfirmed",
+        "Postmark did not confirm the test email, so it may still arrive. Check the inbox before sending another.",
+      );
+    }
     return errorResult(
       "test_send_failed",
       "The test email could not be sent. Try again.",

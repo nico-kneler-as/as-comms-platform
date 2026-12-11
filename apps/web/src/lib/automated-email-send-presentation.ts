@@ -42,6 +42,8 @@ export function formatAutomatedEmailSendReason(reason: string | null): string {
     postmark_not_configured: "Postmark is not configured",
     postmark_send_failed: "Postmark could not send this email",
     postmark_rejected: "Postmark rejected this email",
+    postmark_outcome_unknown:
+      "Postmark did not confirm this email; check its activity log before resending",
     ledger_persist_failed: "email sent, but activity could not be recorded",
     not_found: "expedition member not found",
     invalid_id: "invalid expedition member ID",

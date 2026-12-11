@@ -328,6 +328,31 @@ function readAudienceRecipientKey(input: {
   return input.contactId ?? input.newsletterSubscriberId ?? input.frozenEmail;
 }
 
+/**
+ * The Postmark client throws an error with `outcome: "unknown"` when a send
+ * got no readable answer (timeout, network error, 5xx). Checked by shape so
+ * the domain package does not depend on the integrations package.
+ */
+function isSendOutcomeUnknown(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "outcome" in error &&
+    error.outcome === "unknown"
+  );
+}
+
+export class CampaignBatchOutcomeUnknownError extends Error {
+  readonly outcome = "unknown" as const;
+
+  constructor(runId: string, batchSize: number, cause: string) {
+    super(
+      `Campaign run ${runId}: Postmark gave no readable answer for a batch of ${String(batchSize)}; those recipients were marked failed and will not be resent. ${cause}`,
+    );
+    this.name = "CampaignBatchOutcomeUnknownError";
+  }
+}
+
 async function appendCampaignAudit(
   repositories: CampaignSendRepositories,
   input: {
@@ -990,16 +1015,58 @@ export function createCampaignSendOrchestrator(deps: {
             messages: messages.map((message) => message.payload),
           });
         } catch (error) {
+          const errorMessage =
+            error instanceof Error ? error.message : String(error);
           logger.error(
-            `Campaign batch send failed for run ${runId}: ${error instanceof Error ? error.message : String(error)}`,
+            `Campaign batch send failed for run ${runId}: ${errorMessage}`,
           );
+          if (isSendOutcomeUnknown(error)) {
+            // Postmark may have accepted this batch. Close these recipients
+            // out so a job retry (or the next paced chunk) cannot send them
+            // the same email again, then throw so the job retries the
+            // recipients that were never submitted.
+            for (const message of messages) {
+              await deps.repositories.audienceSnapshots.update(
+                message.snapshot.id,
+                { deliveryStatus: "failed" },
+              );
+            }
+            await appendCampaignAudit(deps.repositories, {
+              runId,
+              action: "campaign_run.batch_outcome_unknown",
+              occurredAt: now().toISOString(),
+              detail: `Postmark gave no readable answer for ${String(messages.length)} recipients. They may have received the email, so they were marked failed and will not be resent.`,
+              metadataJson: {
+                batchSize: messages.length,
+                audienceSnapshotIds: messages.map(
+                  (message) => message.snapshot.id,
+                ),
+              },
+            });
+            throw new CampaignBatchOutcomeUnknownError(
+              runId,
+              messages.length,
+              errorMessage,
+            );
+          }
           throw error;
         }
 
         for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
           const message = messages[messageIndex];
+          if (message === undefined) {
+            continue;
+          }
           const result = response.results[messageIndex];
-          if (message === undefined || result === undefined) {
+          if (result === undefined) {
+            // The answer did not cover this recipient, so whether it went out
+            // is unknown. Leaving it pending would send it again later.
+            await deps.repositories.audienceSnapshots.update(message.snapshot.id, {
+              deliveryStatus: "failed",
+            });
+            logger.error(
+              `Campaign run ${runId} recipient ${readAudienceRecipientKey(message.snapshot)} had no Postmark result; marked failed and not resent.`,
+            );
             continue;
           }
 
