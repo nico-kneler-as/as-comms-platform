@@ -56,6 +56,16 @@ export const webEnvSchema = z.object({
   POSTMARK_ACCOUNT_TOKEN: z.string().trim().min(1).optional(),
   POSTMARK_WEBHOOK_SIGNING_SECRET: z.string().trim().min(1).optional(),
   AUTOMATED_EMAIL_WEBHOOK_SECRET: z.string().trim().min(1).optional(),
+  // Endurance sends its own emails through its own Postmark server. Houston
+  // reads them (never sends) to show them in the contact's history.
+  ENDURANCE_POSTMARK_SERVER_TOKEN: z.preprocess(
+    parseOptionalTrimmedString,
+    z.string().min(1).optional(),
+  ),
+  ENDURANCE_POSTMARK_WEBHOOK_SECRET: z.preprocess(
+    parseOptionalTrimmedString,
+    z.string().min(1).optional(),
+  ),
   POSTMARK_TRANSACTIONAL_STREAM_ID: z
     .string()
     .trim()
@@ -96,6 +106,8 @@ export function readWebEnv(env: NodeJS.ProcessEnv = process.env): WebEnv {
     POSTMARK_ACCOUNT_TOKEN: env.POSTMARK_ACCOUNT_TOKEN,
     POSTMARK_WEBHOOK_SIGNING_SECRET: env.POSTMARK_WEBHOOK_SIGNING_SECRET,
     AUTOMATED_EMAIL_WEBHOOK_SECRET: env.AUTOMATED_EMAIL_WEBHOOK_SECRET,
+    ENDURANCE_POSTMARK_SERVER_TOKEN: env.ENDURANCE_POSTMARK_SERVER_TOKEN,
+    ENDURANCE_POSTMARK_WEBHOOK_SECRET: env.ENDURANCE_POSTMARK_WEBHOOK_SECRET,
     POSTMARK_TRANSACTIONAL_STREAM_ID: env.POSTMARK_TRANSACTIONAL_STREAM_ID,
     POSTMARK_BROADCAST_STREAM_ID: env.POSTMARK_BROADCAST_STREAM_ID,
     POSTMARK_LISTS_STREAM_ID: env.POSTMARK_LISTS_STREAM_ID,

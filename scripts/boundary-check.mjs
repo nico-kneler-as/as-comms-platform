@@ -194,6 +194,8 @@ function isAllowedWorkspaceImport(scope, relativeFile, specifier) {
   if (
     (relativeFile === "apps/web/app/api/newsletter/subscribe/route.ts" ||
       relativeFile === "apps/web/app/api/webhooks/postmark/route.ts" ||
+      relativeFile ===
+        "apps/web/app/api/webhooks/postmark-endurance/route.ts" ||
       relativeFile === "apps/web/app/settings/actions.ts" ||
       relativeFile === "apps/web/app/broadcasts/actions.ts") &&
     specifier === "@as-comms/integrations"
@@ -202,7 +204,9 @@ function isAllowedWorkspaceImport(scope, relativeFile, specifier) {
     // the webhook route handler, the public newsletter signup route, the
     // Settings re-check action, and the campaign test-send Server Action.
     // Each file builds its own PostmarkClient from env vars + webhook signing
-    // secret. A future cleanup could promote a single composition root at
+    // secret. The Endurance webhook route reads (never sends) Endurance's own
+    // Postmark server to record its emails in the contact's history.
+    // A future cleanup could promote a single composition root at
     // apps/web/src/server/postmark/, but the current surface is narrow enough
     // to track as an explicit exception.
     return true;
