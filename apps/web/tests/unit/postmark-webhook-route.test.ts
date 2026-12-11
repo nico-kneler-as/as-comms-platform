@@ -76,6 +76,17 @@ function deliveryFromAudienceSnapshot(): string {
   });
 }
 
+function fromAudienceSnapshot(
+  fixture: "delivery.json" | "bounce.json" | "open.json",
+  metadata: { readonly campaignRunId: string; readonly audienceSnapshotId: string } = {
+    campaignRunId: "run-project-postmark",
+    audienceSnapshotId: "snapshot-postmark",
+  },
+): string {
+  const event = loadFixturePayload(fixture) as Record<string, unknown>;
+  return JSON.stringify({ ...event, Metadata: metadata });
+}
+
 function newsletterWelcomeEvent(
   fixture:
     | "bounce.json"
@@ -167,6 +178,8 @@ async function seedRunAndSnapshot(
     runKind?: "newsletter" | "project";
     newsletterSubscriberId?: string;
     audienceListId?: string;
+    deliveryStatus?: "pending" | "sent" | "failed";
+    providerMessageId?: string | null;
   } = {},
 ) {
   const projectId = overrides.projectId ?? "project-postmark";
@@ -257,8 +270,11 @@ async function seedRunAndSnapshot(
       frozenProjectId: projectId,
       frozenAliasEmail: "postmark-test@adventurescientists.org",
       unsubscribeToken: "token-postmark",
-      deliveryStatus: "sent",
-      providerMessageId: FIXTURE_MESSAGE_ID,
+      deliveryStatus: overrides.deliveryStatus ?? "sent",
+      providerMessageId:
+        overrides.providerMessageId === undefined
+          ? FIXTURE_MESSAGE_ID
+          : overrides.providerMessageId,
     },
   ]);
 
@@ -1026,6 +1042,226 @@ describe("Postmark webhook route handler", () => {
     );
     expect(snapshots[0]?.deliveryStatus).toBe("delivered");
     expect(await listDeadLetters(runtime)).toHaveLength(0);
+  });
+
+  describe("recipients marked failed because the batch outcome was unknown", () => {
+    async function listReconciledAudit(runId: string) {
+      if (runtime === null) {
+        throw new Error("Runtime not initialized.");
+      }
+      return (
+        await runtime.context.repositories.auditEvidence.listByEntity({
+          entityType: "campaign_run",
+          entityId: runId,
+        })
+      ).filter((entry) => entry.action === "campaign_run.recipient_reconciled");
+    }
+
+    it("adopts the snapshot on a Delivery and marks it delivered", async () => {
+      if (runtime === null) {
+        throw new Error("Runtime not initialized.");
+      }
+      const campaigns = requireCampaigns();
+      await seedRunAndSnapshot(runtime, campaigns, {
+        deliveryStatus: "failed",
+        providerMessageId: null,
+      });
+
+      const response = await POST(
+        signRequest(fromAudienceSnapshot("delivery.json"), {
+          "x-pm-retries-remaining": "6",
+        }),
+      );
+      expect(response.status).toBe(200);
+
+      const [snapshot] = await campaigns.audienceSnapshots.listForRun(
+        "run-project-postmark",
+      );
+      expect(snapshot).toMatchObject({
+        providerMessageId: FIXTURE_MESSAGE_ID,
+        deliveryStatus: "delivered",
+      });
+      expect(snapshot?.sentAt).not.toBeNull();
+      expect(snapshot?.deliveredAt).not.toBeNull();
+      expect(await listDeadLetters(runtime)).toHaveLength(0);
+
+      const audit = await listReconciledAudit("run-project-postmark");
+      expect(audit).toHaveLength(1);
+      expect(audit[0]?.metadataJson).toMatchObject({
+        audienceSnapshotId: "snapshot-postmark",
+        providerMessageId: FIXTURE_MESSAGE_ID,
+        recordType: "Delivery",
+      });
+
+      // A replay finds the now-linked row by MessageID; no second adoption.
+      const replay = await POST(
+        signRequest(fromAudienceSnapshot("delivery.json")),
+      );
+      expect(replay.status).toBe(200);
+      expect(await listReconciledAudit("run-project-postmark")).toHaveLength(1);
+    });
+
+    it("adopts the snapshot on a Bounce, marks it bounced and suppresses the address", async () => {
+      if (runtime === null) {
+        throw new Error("Runtime not initialized.");
+      }
+      const campaigns = requireCampaigns();
+      await seedRunAndSnapshot(runtime, campaigns, {
+        deliveryStatus: "failed",
+        providerMessageId: null,
+      });
+
+      const response = await POST(
+        signRequest(fromAudienceSnapshot("bounce.json"), {
+          "x-pm-retries-remaining": "6",
+        }),
+      );
+      expect(response.status).toBe(200);
+
+      const [snapshot] = await campaigns.audienceSnapshots.listForRun(
+        "run-project-postmark",
+      );
+      expect(snapshot).toMatchObject({
+        providerMessageId: FIXTURE_MESSAGE_ID,
+        deliveryStatus: "bounced",
+      });
+      expect(snapshot?.sentAt).not.toBeNull();
+      expect(snapshot?.bouncedAt).not.toBeNull();
+      await expect(
+        campaigns.suppressionList.isSuppressed(
+          "john@example.com",
+          new Date("2099-01-01T00:00:00Z"),
+        ),
+      ).resolves.toBe(true);
+      expect(await listReconciledAudit("run-project-postmark")).toHaveLength(1);
+    });
+
+    it("refuses a snapshot whose run id does not match the event", async () => {
+      if (runtime === null) {
+        throw new Error("Runtime not initialized.");
+      }
+      const campaigns = requireCampaigns();
+      await seedRunAndSnapshot(runtime, campaigns, {
+        deliveryStatus: "failed",
+        providerMessageId: null,
+      });
+      const warnSpy = vi
+        .spyOn(console, "warn")
+        .mockImplementation(() => undefined);
+
+      const response = await POST(
+        signRequest(
+          fromAudienceSnapshot("delivery.json", {
+            campaignRunId: "run-someone-else",
+            audienceSnapshotId: "snapshot-postmark",
+          }),
+          { "x-pm-retries-remaining": "0" },
+        ),
+      );
+      expect(response.status).toBe(200);
+
+      const [snapshot] = await campaigns.audienceSnapshots.listForRun(
+        "run-project-postmark",
+      );
+      expect(snapshot).toMatchObject({
+        providerMessageId: null,
+        deliveryStatus: "failed",
+      });
+      expect(await listReconciledAudit("run-project-postmark")).toHaveLength(0);
+      expect(await listDeadLetters(runtime)).toHaveLength(1);
+      warnSpy.mockRestore();
+    });
+
+    it("refuses a snapshot that is not failed", async () => {
+      if (runtime === null) {
+        throw new Error("Runtime not initialized.");
+      }
+      const campaigns = requireCampaigns();
+      await seedRunAndSnapshot(runtime, campaigns, {
+        deliveryStatus: "sent",
+        providerMessageId: null,
+      });
+      const warnSpy = vi
+        .spyOn(console, "warn")
+        .mockImplementation(() => undefined);
+
+      const response = await POST(
+        signRequest(fromAudienceSnapshot("delivery.json"), {
+          "x-pm-retries-remaining": "0",
+        }),
+      );
+      expect(response.status).toBe(200);
+
+      const [snapshot] = await campaigns.audienceSnapshots.listForRun(
+        "run-project-postmark",
+      );
+      expect(snapshot).toMatchObject({
+        providerMessageId: null,
+        deliveryStatus: "sent",
+      });
+      expect(await listReconciledAudit("run-project-postmark")).toHaveLength(0);
+      warnSpy.mockRestore();
+    });
+
+    it("never re-points a failed snapshot that already has a different MessageID", async () => {
+      if (runtime === null) {
+        throw new Error("Runtime not initialized.");
+      }
+      const campaigns = requireCampaigns();
+      await seedRunAndSnapshot(runtime, campaigns, {
+        deliveryStatus: "failed",
+        providerMessageId: "pm-rejected-by-postmark",
+      });
+      const warnSpy = vi
+        .spyOn(console, "warn")
+        .mockImplementation(() => undefined);
+
+      const response = await POST(
+        signRequest(fromAudienceSnapshot("delivery.json"), {
+          "x-pm-retries-remaining": "0",
+        }),
+      );
+      expect(response.status).toBe(200);
+
+      const [snapshot] = await campaigns.audienceSnapshots.listForRun(
+        "run-project-postmark",
+      );
+      expect(snapshot).toMatchObject({
+        providerMessageId: "pm-rejected-by-postmark",
+        deliveryStatus: "failed",
+      });
+      expect(await listReconciledAudit("run-project-postmark")).toHaveLength(0);
+      expect(await listDeadLetters(runtime)).toHaveLength(1);
+      warnSpy.mockRestore();
+    });
+
+    it("still asks Postmark to retry when the snapshot is pending", async () => {
+      if (runtime === null) {
+        throw new Error("Runtime not initialized.");
+      }
+      const campaigns = requireCampaigns();
+      await seedRunAndSnapshot(runtime, campaigns, {
+        deliveryStatus: "pending",
+        providerMessageId: null,
+      });
+
+      const early = await POST(
+        signRequest(fromAudienceSnapshot("delivery.json"), {
+          "x-pm-retries-remaining": "6",
+        }),
+      );
+      expect(early.status).toBe(503);
+
+      const [snapshot] = await campaigns.audienceSnapshots.listForRun(
+        "run-project-postmark",
+      );
+      expect(snapshot).toMatchObject({
+        providerMessageId: null,
+        deliveryStatus: "pending",
+      });
+      expect(await listReconciledAudit("run-project-postmark")).toHaveLength(0);
+      expect(await listDeadLetters(runtime)).toHaveLength(0);
+    });
   });
 
   it("dead-letters a real-send event once Postmark has no retries left", async () => {

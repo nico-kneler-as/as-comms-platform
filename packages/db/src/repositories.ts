@@ -475,6 +475,18 @@ export interface Stage5RepositoryBundle {
     findByProviderMessageId(
       messageId: string,
     ): Promise<AudienceSnapshotRecord | null>;
+    /**
+     * Links a Postmark MessageID to a snapshot the send marked failed without
+     * one (the batch outcome was unknown). Only a `failed` row of the given run
+     * with no provider_message_id is linked; anything else returns null and is
+     * left untouched. Sets sent_at when it was null.
+     */
+    adoptUnlinkedFailed(input: {
+      readonly id: string;
+      readonly campaignRunId: string;
+      readonly providerMessageId: string;
+      readonly sentAt: Date;
+    }): Promise<AudienceSnapshotRecord | null>;
     update(
       id: string,
       fields: Partial<AudienceSnapshotRecord>,
@@ -9007,6 +9019,36 @@ export function createStage5RepositoryBundle(
           .from(audienceSnapshots)
           .where(eq(audienceSnapshots.providerMessageId, messageId))
           .limit(1);
+
+        return row === undefined ? null : mapAudienceSnapshotRow(row);
+      },
+
+      async adoptUnlinkedFailed(input) {
+        const providerMessageId = input.providerMessageId.trim();
+        if (providerMessageId.length === 0) {
+          return null;
+        }
+        const sentAtSql = sql`${input.sentAt.toISOString()}::timestamptz`;
+        // One conditional update, so two webhooks racing for the same row
+        // cannot both link it, and a linked row is never re-pointed.
+        const [row] = await db
+          .update(audienceSnapshots)
+          .set({
+            providerMessageId,
+            sentAt: sql`coalesce(${audienceSnapshots.sentAt}, ${sentAtSql})`,
+          })
+          .where(
+            and(
+              eq(audienceSnapshots.id, input.id),
+              eq(audienceSnapshots.campaignRunId, input.campaignRunId),
+              eq(audienceSnapshots.deliveryStatus, "failed"),
+              or(
+                isNull(audienceSnapshots.providerMessageId),
+                eq(audienceSnapshots.providerMessageId, ""),
+              ),
+            ),
+          )
+          .returning();
 
         return row === undefined ? null : mapAudienceSnapshotRow(row);
       },
