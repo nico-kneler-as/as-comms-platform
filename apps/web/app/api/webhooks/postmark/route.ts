@@ -402,21 +402,106 @@ function parseRetriesRemaining(value: string | null): number | null {
   return Number.isNaN(parsed) ? null : parsed;
 }
 
+type WebRuntime = Awaited<ReturnType<typeof getStage1WebRuntime>>;
+type AudienceSnapshot = NonNullable<
+  Awaited<
+    ReturnType<WebRuntime["campaigns"]["audienceSnapshots"]["findByProviderMessageId"]>
+  >
+>;
+
+function readAudienceSnapshotIdFromMetadata(
+  event: PostmarkWebhookEvent,
+): string | null {
+  const audienceSnapshotId = event.Metadata.audienceSnapshotId;
+  return typeof audienceSnapshotId === "string" &&
+    audienceSnapshotId.trim().length > 0
+    ? audienceSnapshotId.trim()
+    : null;
+}
+
+// When Postmark gave no readable answer to a batch, the send marks those
+// recipients failed with no MessageID so they are never sent twice. If
+// Postmark did accept the batch, its webhooks still carry our run and
+// snapshot ids: link the MessageID to that snapshot, then process the event
+// as usual. Only a failed, unlinked snapshot of the same run is adopted.
+async function adoptUnknownOutcomeSnapshot(
+  runtime: WebRuntime,
+  event: PostmarkWebhookEvent,
+): Promise<AudienceSnapshot | null> {
+  const messageId = event.MessageID?.trim() ?? "";
+  const audienceSnapshotId = readAudienceSnapshotIdFromMetadata(event);
+  const campaignRunId = readCampaignRunIdFromMetadata(event);
+  if (
+    messageId.length === 0 ||
+    audienceSnapshotId === null ||
+    campaignRunId === null
+  ) {
+    return null;
+  }
+
+  const adopted =
+    await runtime.campaigns.audienceSnapshots.adoptUnlinkedFailed({
+      id: audienceSnapshotId,
+      campaignRunId,
+      providerMessageId: messageId,
+      sentAt: new Date(toOccurredAt(event)),
+    });
+  if (adopted === null) {
+    // Another webhook for this message may have linked it a moment ago.
+    return runtime.campaigns.audienceSnapshots.findByProviderMessageId(
+      messageId,
+    );
+  }
+
+  await runtime.repositories.auditEvidence.append({
+    id: randomUUID(),
+    actorType: "system",
+    actorId: "postmark-webhook",
+    action: "campaign_run.recipient_reconciled",
+    entityType: "campaign_run",
+    entityId: adopted.campaignRunId,
+    occurredAt: new Date().toISOString(),
+    result: "recorded",
+    policyCode: "stage5a.campaign_run.recipient_reconciled",
+    metadataJson: {
+      detail: `Postmark reported a ${event.RecordType} for a recipient marked failed because its batch outcome was unknown. The message is now linked and its status updated.`,
+      audienceSnapshotId: adopted.id,
+      providerMessageId: messageId,
+      recordType: event.RecordType,
+    },
+  });
+  console.info(
+    JSON.stringify({
+      event: "postmark.webhook.snapshot_reconciled",
+      recordType: event.RecordType,
+      messageId,
+      campaignRunId: adopted.campaignRunId,
+      audienceSnapshotId: adopted.id,
+    }),
+  );
+
+  return adopted;
+}
+
 async function processEvent(
-  runtime: Awaited<ReturnType<typeof getStage1WebRuntime>>,
+  runtime: WebRuntime,
   rawBody: string,
   event: PostmarkWebhookEvent,
   retriesRemaining: number | null,
 ): Promise<"processed" | "retry_later"> {
-  const snapshot =
+  let snapshot =
     event.MessageID === null
       ? null
       : await runtime.campaigns.audienceSnapshots.findByProviderMessageId(
           event.MessageID,
         );
+  if (snapshot === null && isFromAudienceSnapshot(event)) {
+    snapshot = await adoptUnknownOutcomeSnapshot(runtime, event);
+  }
 
   // Postmark can fire a Delivery webhook before the batch response that stores
-  // provider_message_id is written. Ask it to retry (1 min, then 5, 10...)
+  // provider_message_id is written (the snapshot is still pending, so the
+  // adoption above leaves it alone). Ask it to retry (1 min, then 5, 10...)
   // before anything is recorded, so the retry is processed from scratch.
   if (
     snapshot === null &&
