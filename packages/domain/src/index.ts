@@ -21,6 +21,7 @@ export * from "./contact-resolution.js";
 export * from "./consent.js";
 export * from "./exclusion-filter.js";
 export * from "./send-suppression.js";
+export * from "./postmark-suppression-copy.js";
 export * from "./external-email-send.js";
 export * from "./external-email-webhook.js";
 export * from "./external-sender-auth.js";
