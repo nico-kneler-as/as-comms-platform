@@ -612,6 +612,7 @@ function buildAutomatedEmailSendDependencies(input: {
   readonly settings: ReturnType<
     typeof createStage2RepositoryBundleFromConnection
   >;
+  readonly suppressionList: AutomatedEmailSendTaskDependencies["suppressionList"];
 }): AutomatedEmailSendTaskDependencies {
   const salesforceConfigKeys = [
     "SALESFORCE_LOGIN_URL",
@@ -660,6 +661,7 @@ function buildAutomatedEmailSendDependencies(input: {
     projects: input.settings.projects,
     salesforceClient,
     postmarkClient,
+    suppressionList: input.suppressionList,
     withdrawLink,
     opsAlert: createOpsAlertSender({
       env: input.env,
@@ -1401,6 +1403,7 @@ export async function createStage1WorkerRuntimeServices(
     env: input?.env ?? process.env,
     repositories,
     settings,
+    suppressionList: campaigns.suppressionList,
   });
   const smsBroadcastSend = buildSmsBroadcastSendDependencies({
     sms: config.sms,

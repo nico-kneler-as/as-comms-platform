@@ -962,7 +962,8 @@ export function AutomatedEmailTemplateEditor({
     data.sendCounts.sent +
     data.sendCounts.duplicate +
     data.sendCounts.held +
-    data.sendCounts.failed;
+    data.sendCounts.failed +
+    data.sendCounts.suppressed;
   const canDelete =
     !template.isActive && template.publishedAt === null && sendCount === 0;
 

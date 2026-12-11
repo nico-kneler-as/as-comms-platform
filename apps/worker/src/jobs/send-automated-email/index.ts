@@ -4,12 +4,14 @@ import type { Task } from "graphile-worker";
 
 import {
   AUTOMATED_EMAIL_MERGE_FIELDS,
+  checkSendSuppression,
   createExpeditionWithdrawToken,
   renderAutomatedEmail,
   type AutomatedEmailMergeFieldKey,
   collectAutomatedEmailMergeKeys,
   resolveAutomatedEmailMergeFields,
   type AutomatedEmailSalesforceClient,
+  type SendSuppressionPorts,
   type Stage1PersistenceService,
 } from "@as-comms/domain";
 import {
@@ -72,6 +74,7 @@ export interface AutomatedEmailSendTaskDependencies {
   };
   readonly salesforceClient: AutomatedEmailSalesforceClient | null;
   readonly postmarkClient: Pick<PostmarkClient, "sendBatch"> | null;
+  readonly suppressionList: SendSuppressionPorts["suppressionList"];
   readonly withdrawLink?: {
     readonly baseUrl: string;
     readonly secret: string;
@@ -79,6 +82,10 @@ export interface AutomatedEmailSendTaskDependencies {
   readonly opsAlert: Pick<OpsAlertSender, "send">;
   readonly now?: () => Date;
 }
+
+// Postmark's "inactive recipient" error: Postmark itself has deactivated the
+// address (a hard bounce or spam complaint it saw), so the message was not sent.
+const POSTMARK_INACTIVE_RECIPIENT_ERROR_CODE = 406;
 
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -89,7 +96,8 @@ function isTerminal(send: AutomatedEmailSendRecord): boolean {
     send.status === "sent" ||
     send.status === "duplicate" ||
     send.status === "held" ||
-    send.status === "failed"
+    send.status === "failed" ||
+    send.status === "suppressed"
   );
 }
 
@@ -499,13 +507,34 @@ export function createAutomatedEmailSendTask(
       return;
     }
 
+    const recipientEmail = resolution.recipientEmail ?? "";
+    const suppression = await checkSendSuppression(
+      { suppressionList: deps.suppressionList },
+      { email: recipientEmail, at: currentTime },
+    );
+    if (suppression.suppressed) {
+      // Expected and final: the address bounced, complained or was blocked.
+      // The send log shows why; no ops alert.
+      await finishTerminal(
+        deps,
+        send,
+        {
+          status: "suppressed",
+          statusReason: `suppressed:${suppression.reason}`,
+          renderedPreview,
+        },
+        { alert: false, at: currentTime },
+      );
+      return;
+    }
+
     let providerResult;
     try {
       const response = await deps.postmarkClient.sendBatch({
         messages: [
           {
             From: `Adventure Scientists <${sender}>`,
-            To: resolution.recipientEmail ?? "",
+            To: recipientEmail,
             ReplyTo: sender,
             Subject: rendered.subject,
             HtmlBody: rendered.html,
@@ -533,6 +562,20 @@ export function createAutomatedEmailSendTask(
           renderedPreview,
         },
         { alert: true, at: currentTime },
+      );
+      return;
+    }
+
+    if (providerResult?.ErrorCode === POSTMARK_INACTIVE_RECIPIENT_ERROR_CODE) {
+      await finishTerminal(
+        deps,
+        send,
+        {
+          status: "suppressed",
+          statusReason: "suppressed:inactive_recipient",
+          renderedPreview,
+        },
+        { alert: false, at: currentTime },
       );
       return;
     }
@@ -626,6 +669,7 @@ export function createAutomatedEmailSendTaskDependencies(input: {
   readonly projects: AutomatedEmailSendTaskDependencies["projects"];
   readonly salesforceClient: AutomatedEmailSalesforceClient | null;
   readonly postmarkClient: Pick<PostmarkClient, "sendBatch"> | null;
+  readonly suppressionList: AutomatedEmailSendTaskDependencies["suppressionList"];
   readonly withdrawLink?: AutomatedEmailSendTaskDependencies["withdrawLink"];
   readonly opsAlert: Pick<OpsAlertSender, "send">;
   readonly now?: () => Date;
@@ -647,6 +691,7 @@ export function createAutomatedEmailSendTaskDependencies(input: {
     projects: input.projects,
     salesforceClient: input.salesforceClient,
     postmarkClient: input.postmarkClient,
+    suppressionList: input.suppressionList,
     ...(input.withdrawLink === undefined ? {} : { withdrawLink: input.withdrawLink }),
     opsAlert: input.opsAlert,
     ...(input.now === undefined ? {} : { now: input.now }),

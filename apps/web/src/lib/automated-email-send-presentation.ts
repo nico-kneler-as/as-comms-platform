@@ -7,6 +7,7 @@ export const AUTOMATED_EMAIL_SEND_STATUS_META = {
   duplicate: { label: "Duplicate", tone: "slate" },
   held: { label: "Held", tone: "amber" },
   failed: { label: "Failed", tone: "rose" },
+  suppressed: { label: "Blocked", tone: "slate" },
   received: { label: "Processing", tone: "slate" },
 } as const satisfies Record<
   AutomatedEmailSendStatus,
@@ -44,6 +45,13 @@ export function formatAutomatedEmailSendReason(reason: string | null): string {
     ledger_persist_failed: "email sent, but activity could not be recorded",
     not_found: "expedition member not found",
     invalid_id: "invalid expedition member ID",
+    "suppressed:hard_bounce": "address bounced, so it is blocked",
+    "suppressed:soft_bounce_strike3":
+      "address bounced several times, so it is blocked",
+    "suppressed:complaint":
+      "recipient marked an email as spam, so the address is blocked",
+    "suppressed:manual": "address blocked by staff",
+    "suppressed:inactive_recipient": "Postmark has deactivated this address",
   };
 
   return mapped[reason] ?? "unrecognized delivery issue";

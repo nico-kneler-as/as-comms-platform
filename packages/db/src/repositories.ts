@@ -538,6 +538,11 @@ export interface Stage5RepositoryBundle {
       eventAt: Date,
     ): Promise<void>;
     isSuppressed(normalizedEmail: string, at: Date): Promise<boolean>;
+    /** The row that suppresses this address at `at`, or null. */
+    findActive(
+      email: string,
+      at: Date,
+    ): Promise<SuppressionListRecord | null>;
     listAll(): Promise<readonly SuppressionListRecord[]>;
   };
   readonly newsletterSubscribers: {
@@ -9264,6 +9269,24 @@ export function createStage5RepositoryBundle(
           .limit(1);
 
         return row !== undefined;
+      },
+
+      async findActive(email, at) {
+        const [row] = await db
+          .select()
+          .from(suppressionList)
+          .where(
+            and(
+              eq(
+                suppressionList.normalizedEmail,
+                normalizeSuppressionEmail(email),
+              ),
+              lte(suppressionList.firstEventAt, at),
+            ),
+          )
+          .limit(1);
+
+        return row === undefined ? null : mapSuppressionListRow(row);
       },
 
       async listAll() {

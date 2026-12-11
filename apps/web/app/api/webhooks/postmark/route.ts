@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import {
   campaignTimelineSummary,
   classifyBroadcastActivity,
+  classifyPostmarkMessageOrigin,
   createStage1PersistenceService,
   type CanonicalEventRecord,
   type IdentityResolutionCase,
@@ -324,6 +325,7 @@ async function writeSpamComplaintReview(input: {
   readonly sourceEvidenceId: string;
   readonly contactId: string;
   readonly recipient: string;
+  readonly explanation?: string;
 }): Promise<void> {
   const caseRecord: IdentityResolutionCase = {
     id: `postmark-spam-complaint:${input.sourceEvidenceId}`,
@@ -337,6 +339,7 @@ async function writeSpamComplaintReview(input: {
     normalizedIdentityValues: [input.recipient.toLowerCase()],
     anchoredContactId: input.contactId,
     explanation:
+      input.explanation ??
       "Postmark spam complaint received for a campaign recipient. Review before any future outreach.",
   };
 
@@ -463,10 +466,18 @@ async function processEvent(
     return "processed";
   }
 
-  // Transactional welcome messages deliberately have no broadcast audience
-  // snapshot. They still need source evidence and bounce/complaint suppression,
-  // but no campaign metrics, click/open rows, or dead-letter retry workflow.
-  if (snapshot === null && event.Metadata.category === "newsletter_welcome") {
+  // Houston's one-to-one sends (the newsletter welcome email, automated
+  // lifecycle emails) deliberately have no broadcast audience snapshot. They
+  // still need source evidence and bounce/complaint suppression, so a blocked
+  // address is blocked for every Houston send, but no campaign metrics,
+  // click/open rows, or dead-letter retry workflow.
+  const origin =
+    snapshot === null ? classifyPostmarkMessageOrigin(event.Metadata) : null;
+  const automatedSend =
+    origin?.kind === "automated_email"
+      ? await runtime.automatedEmails.getSendLogRow(origin.sendId)
+      : null;
+  if (origin?.kind === "newsletter_welcome" || automatedSend !== null) {
     const bounceReason = toBounceReason(event);
     if (bounceReason !== null) {
       await runtime.campaigns.suppressionList.upsertFromBounce(
@@ -475,6 +486,20 @@ async function processEvent(
         buildProviderRecordId(event),
         new Date(occurredAt),
       );
+    }
+    if (
+      event.RecordType === "SpamComplaint" &&
+      automatedSend !== null &&
+      automatedSend.contactId !== null
+    ) {
+      await writeSpamComplaintReview({
+        runtime,
+        sourceEvidenceId,
+        contactId: automatedSend.contactId,
+        recipient: event.Recipient,
+        explanation:
+          "Postmark spam complaint received for an automated email. Review before any future outreach.",
+      });
     }
     return "processed";
   }

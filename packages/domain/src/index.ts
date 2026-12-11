@@ -20,6 +20,8 @@ export * from "./external-automated-email.js";
 export * from "./contact-resolution.js";
 export * from "./consent.js";
 export * from "./exclusion-filter.js";
+export * from "./send-suppression.js";
+export * from "./postmark-message-origin.js";
 export * from "./inbox-driving.js";
 export * from "./merge-renderer.js";
 export * from "./notes.js";
