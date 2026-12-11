@@ -70,7 +70,6 @@ interface Harness {
   clock: Date;
   postmarkAnswers: ExternalPostmarkSendOutcome[];
   suppressed: Map<string, "hard_bounce" | "complaint">;
-  projectOptOuts: Set<string>;
   contact: ExternalRecipientContact;
   timelineFails: boolean;
   contactLookupFails: boolean;
@@ -90,7 +89,6 @@ function createHarness(): Harness {
     clock: new Date("2026-12-11T12:00:00.000Z"),
     postmarkAnswers: [],
     suppressed: new Map(),
-    projectOptOuts: new Set(),
     contact: { status: "matched", contactId: "contact:1" },
     timelineFails: false,
     contactLookupFails: false,
@@ -189,16 +187,11 @@ function createHarness(): Harness {
         );
       },
     },
-    sendability: {
+    suppression: {
       suppressionList: {
         async findActive(email) {
           const reason = harness.suppressed.get(email);
           return reason === undefined ? null : { reason };
-        },
-      },
-      contactConsent: {
-        async isOptedOut(contactId, scope) {
-          return harness.projectOptOuts.has(`${contactId}|${scope.id}`);
         },
       },
     },
@@ -329,20 +322,22 @@ describe("external email send service", () => {
     expect(h.postmarkCalls).toHaveLength(0);
   });
 
-  it("applies the project opt-out to lifecycle emails only", async () => {
+  it("applies the suppression list to every category", async () => {
     const h = createHarness();
-    h.projectOptOuts.add("contact:1|project:twbp");
+    h.suppressed.set("volunteer@example.org", "complaint");
 
-    const lifecycle = await h.service.send(PRODUCTION, KEY, request());
-    const staffTest = await h.service.send(
-      PRODUCTION,
-      "endurance:production:message_log:102",
-      request({ category: "staff_test" }),
+    const outcomes = await Promise.all(
+      (["lifecycle", "staff_test", "ops"] as const).map((category, index) =>
+        h.service.send(PRODUCTION, `k:${String(index)}`, request({ category })),
+      ),
     );
 
-    expect(lifecycle).toMatchObject({ status: "suppressed", reason: "project_opt_out" });
-    expect(staffTest.status).toBe("sent");
-    expect(h.postmarkCalls).toHaveLength(1);
+    expect(outcomes.map((o) => o.status === "suppressed" && o.reason)).toEqual([
+      "complaint",
+      "complaint",
+      "complaint",
+    ]);
+    expect(h.postmarkCalls).toHaveLength(0);
   });
 
   it("writes no timeline event for staff tests and ops emails", async () => {

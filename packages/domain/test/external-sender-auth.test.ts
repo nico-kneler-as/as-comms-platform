@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 
 import type { ExternalSenderRecord } from "@as-comms/contracts";
 
-import { checkExternalEmailSendability } from "../src/external-email-sendability.js";
 import {
   authenticateExternalSender,
   authorizeExternalSend,
@@ -78,49 +77,5 @@ describe("external send authorization", () => {
         recipientEmail: "tester@example.org",
       }),
     ).toEqual({ ok: false, reason: "sender_not_allowed" });
-  });
-});
-
-describe("external email sendability", () => {
-  const ports = (suppressed: boolean, optedOut: boolean) => ({
-    suppressionList: {
-      findActive: async () => (suppressed ? { reason: "complaint" as const } : null),
-    },
-    contactConsent: { isOptedOut: async () => optedOut },
-  });
-  const base = {
-    email: "volunteer@example.org",
-    projectId: "project:twbp",
-    contactId: "contact:1",
-    at: new Date("2026-12-11T12:00:00.000Z"),
-  };
-
-  it.each([
-    ["lifecycle", false, false, { allowed: true }],
-    ["lifecycle", true, false, { allowed: false, reason: "complaint" }],
-    ["lifecycle", false, true, { allowed: false, reason: "project_opt_out" }],
-    ["staff_test", true, false, { allowed: false, reason: "complaint" }],
-    ["staff_test", false, true, { allowed: true }],
-    ["ops", false, true, { allowed: true }],
-  ] as const)(
-    "%s (suppressed %s, project opt-out %s)",
-    async (category, suppressed, optedOut, expected) => {
-      expect(
-        await checkExternalEmailSendability(ports(suppressed, optedOut), {
-          ...base,
-          category,
-        }),
-      ).toEqual(expected);
-    },
-  );
-
-  it("does not look for a project opt-out without a matched contact", async () => {
-    expect(
-      await checkExternalEmailSendability(ports(false, true), {
-        ...base,
-        category: "lifecycle",
-        contactId: null,
-      }),
-    ).toEqual({ allowed: true });
   });
 });
