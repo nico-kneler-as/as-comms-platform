@@ -22,6 +22,7 @@ import {
   getLastReceivedAtByTemplateIds,
   getSendStatusCountsByTemplateId,
   claimExternalEmailSend,
+  findExternalEmailSendById,
   findExternalEmailSendByKey,
   findExternalSenderByKeyHash,
   findExternalSenderProject,
@@ -29,6 +30,7 @@ import {
   insertExternalSenderKey,
   markStaleExternalEmailSendUnknown,
   reclaimRefusedExternalEmailSend,
+  recordExternalEmailSendDelivery,
   setExternalEmailSendContact,
   setExternalSenderPaused,
   upsertExternalSender,
@@ -196,6 +198,13 @@ export function createExternalSendWebRepository(
       claimExternalEmailSend(db, input),
     findByKey: (senderId: string, idempotencyKey: string) =>
       findExternalEmailSendByKey(db, senderId, idempotencyKey),
+    findById: (id: string) => findExternalEmailSendById(db, id),
+    recordDelivery: (
+      id: string,
+      status: Parameters<typeof recordExternalEmailSendDelivery>[2],
+      eventAt: Date,
+      at: Date,
+    ) => recordExternalEmailSendDelivery(db, id, status, eventAt, at),
     reclaimRefused: (id: string, at: Date) =>
       reclaimRefusedExternalEmailSend(db, id, at),
     markStaleUnknown: (id: string, claimedBefore: Date, at: Date) =>

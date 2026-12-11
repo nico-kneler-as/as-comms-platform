@@ -3,17 +3,20 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   claimExternalEmailSend,
   countActiveExternalSenderKeys,
+  findExternalEmailSendById,
   findExternalSenderByKeyHash,
   findExternalSenderProject,
   finishExternalEmailSend,
   insertExternalSenderKey,
+  listPendingExternalSendDeadLetters,
   markStaleExternalEmailSendUnknown,
   reclaimRefusedExternalEmailSend,
+  recordExternalEmailSendDelivery,
   revokeExternalSenderKey,
   upsertExternalSender,
   upsertExternalSenderProject,
 } from "../src/external-email-sends-repository.js";
-import { externalSenders, projectDimensions } from "../src/index.js";
+import { externalSenders, postmarkWebhookDeadLetter, projectDimensions } from "../src/index.js";
 import { createTestStage1Context, type TestStage1Context } from "./helpers.js";
 
 const AT = new Date("2026-12-11T12:00:00.000Z");
@@ -107,6 +110,44 @@ describe("external email send repository", () => {
       AT,
     );
     expect(stale).toMatchObject({ status: "unknown_outcome", reason: "stale_claim" });
+  });
+
+  it("moves the delivery status forward only", async () => {
+    const claim = await claimExternalEmailSend(context.db, claimInput("k:delivery"));
+    if (!claim.claimed) throw new Error("expected a claim");
+    const id = claim.record.id;
+    const t = (minute: number) => new Date(`2026-12-11T12:${String(minute).padStart(2, "0")}:00.000Z`);
+
+    expect(await recordExternalEmailSendDelivery(context.db, id, "delivered", t(1), t(1))).toBe(true);
+    expect(await recordExternalEmailSendDelivery(context.db, id, "bounced", t(2), t(2))).toBe(true);
+    // A late or replayed Delivery never hides the bounce.
+    expect(await recordExternalEmailSendDelivery(context.db, id, "delivered", t(3), t(3))).toBe(false);
+    expect(await recordExternalEmailSendDelivery(context.db, id, "complained", t(4), t(4))).toBe(true);
+    expect(await recordExternalEmailSendDelivery(context.db, id, "complained", t(5), t(5))).toBe(false);
+
+    const row = await findExternalEmailSendById(context.db, id);
+    expect(row).toMatchObject({ deliveryStatus: "complained", deliveryAt: t(4).toISOString() });
+    expect(await findExternalEmailSendById(context.db, "00000000-0000-4000-8000-000000000000")).toBeNull();
+  });
+
+  it("lists pending dead letters for external sends only", async () => {
+    const base = {
+      recordType: "Delivery",
+      messageId: "c4f01198-2b36-4621-b757-fa9196d3792e",
+      failureKind: "snapshot_not_found" as const,
+      failureMessage: "Postmark MessageID has no matching audience snapshot",
+    };
+    await context.db.insert(postmarkWebhookDeadLetter).values([
+      { ...base, payloadJson: { Metadata: { externalSendId: "a" } } },
+      { ...base, payloadJson: { Metadata: { externalSendId: "b" } }, status: "retried" },
+      { ...base, payloadJson: { Metadata: { audienceSnapshotId: "c" } } },
+      { ...base, payloadJson: { Metadata: null } },
+    ]);
+
+    const rows = await listPendingExternalSendDeadLetters(context.db, 100);
+    expect(rows.map((row) => row.payloadJson)).toEqual([
+      { Metadata: { externalSendId: "a" } },
+    ]);
   });
 
   it("finds a caller by an active key hash only", async () => {

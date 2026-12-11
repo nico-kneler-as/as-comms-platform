@@ -22,6 +22,7 @@ export * from "./consent.js";
 export * from "./exclusion-filter.js";
 export * from "./send-suppression.js";
 export * from "./external-email-send.js";
+export * from "./external-email-webhook.js";
 export * from "./external-sender-auth.js";
 export * from "./postmark-message-origin.js";
 export * from "./inbox-driving.js";

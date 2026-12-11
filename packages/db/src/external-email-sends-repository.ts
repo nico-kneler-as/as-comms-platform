@@ -1,4 +1,4 @@
-import { and, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 
 import type {
@@ -17,6 +17,7 @@ import {
   externalSenderKeys,
   externalSenderProjects,
   externalSenders,
+  postmarkWebhookDeadLetter,
 } from "./schema/index.js";
 
 /**
@@ -470,4 +471,75 @@ export async function setExternalEmailSendContact(
       updatedAt: at,
     })
     .where(eq(externalEmailSends.id, id));
+}
+
+export async function findExternalEmailSendById(
+  db: ExternalEmailSendsDatabase,
+  id: string,
+): Promise<ExternalEmailSendRecord | null> {
+  const [row] = await db
+    .select()
+    .from(externalEmailSends)
+    .where(eq(externalEmailSends.id, id))
+    .limit(1);
+  return row === undefined ? null : mapSendRow(row);
+}
+
+const DELIVERY_STATUS_RANK_SQL = (column: typeof externalEmailSends.deliveryStatus) =>
+  sql`CASE ${column} WHEN 'delivered' THEN 1 WHEN 'bounced' THEN 2 WHEN 'complained' THEN 3 ELSE 0 END`;
+
+const DELIVERY_STATUS_RANK: Record<ExternalEmailDeliveryStatus, number> = {
+  delivered: 1,
+  bounced: 2,
+  complained: 3,
+};
+
+/**
+ * Records what Postmark reported for a send. The status only moves forward
+ * (delivered < bounced < complained), so a late or replayed Delivery event
+ * never hides a bounce or a complaint. Returns false when nothing changed.
+ */
+export async function recordExternalEmailSendDelivery(
+  db: ExternalEmailSendsDatabase,
+  id: string,
+  status: ExternalEmailDeliveryStatus,
+  eventAt: Date,
+  at: Date,
+): Promise<boolean> {
+  const rows = await db
+    .update(externalEmailSends)
+    .set({ deliveryStatus: status, deliveryAt: eventAt, updatedAt: at })
+    .where(
+      and(
+        eq(externalEmailSends.id, id),
+        sql`${DELIVERY_STATUS_RANK_SQL(externalEmailSends.deliveryStatus)} < ${DELIVERY_STATUS_RANK[status]}`,
+      ),
+    )
+    .returning({ id: externalEmailSends.id });
+  return rows.length > 0;
+}
+
+/**
+ * Pending Postmark webhook dead letters for external sends (Metadata carries
+ * `externalSendId`), oldest first. Before the webhook knew these sends, their
+ * events were dead-lettered; the replay command applies them.
+ */
+export async function listPendingExternalSendDeadLetters(
+  db: ExternalEmailSendsDatabase,
+  limit: number,
+): Promise<readonly { readonly id: string; readonly payloadJson: unknown }[]> {
+  return db
+    .select({
+      id: postmarkWebhookDeadLetter.id,
+      payloadJson: postmarkWebhookDeadLetter.payloadJson,
+    })
+    .from(postmarkWebhookDeadLetter)
+    .where(
+      and(
+        eq(postmarkWebhookDeadLetter.status, "pending"),
+        sql`${postmarkWebhookDeadLetter.payloadJson} -> 'Metadata' ? 'externalSendId'`,
+      ),
+    )
+    .orderBy(asc(postmarkWebhookDeadLetter.receivedAt), asc(postmarkWebhookDeadLetter.id))
+    .limit(Math.max(1, Math.min(limit, 500)));
 }

@@ -1,10 +1,15 @@
 import { parseArgs } from "node:util";
 
+import { postmarkWebhookEventSchema } from "@as-comms/contracts";
 import {
   closeDatabaseConnection,
   countActiveExternalSenderKeys,
   createDatabaseConnection,
+  createStage5RepositoryBundle,
+  findExternalEmailSendById,
   findExternalSenderById,
+  listPendingExternalSendDeadLetters,
+  recordExternalEmailSendDelivery,
   insertExternalSenderKey,
   listExternalSenderKeys,
   revokeExternalSenderKey,
@@ -13,8 +18,11 @@ import {
   upsertExternalSenderProject,
 } from "@as-comms/db";
 import {
+  applyExternalSendWebhookEvent,
+  classifyPostmarkMessageOrigin,
   generateExternalSenderKey,
   hashExternalSenderKey,
+  toExternalSendWebhookEvent,
 } from "@as-comms/domain";
 
 /**
@@ -28,10 +36,18 @@ import {
  *   revoke-key   --key-id <uuid>
  *   pause | resume --sender endurance-staging
  *   show         --sender endurance-staging
+ *   replay-webhooks [--apply]
  *
  * `issue-key` prints the key once. Houston stores only its hash, so a lost
  * key is revoked and a new one issued. At most two keys are active per
  * caller, so a key can be rotated without downtime.
+ *
+ * `replay-webhooks` applies Postmark webhook events for external sends that
+ * were dead-lettered before the webhook knew these sends: delivery status on
+ * the send row, and hard bounces and complaints on the suppression list. It
+ * is a dry run unless `--apply` is given, and prints counts only. Replayed
+ * rows are marked `retried`. A spam complaint replayed here gets no contact
+ * review task (the live webhook writes one); the count says if any did.
  */
 
 const MAX_ACTIVE_KEYS = 2;
@@ -64,6 +80,7 @@ async function main(): Promise<void> {
       "reply-to": { type: "string" },
       label: { type: "string" },
       "key-id": { type: "string" },
+      apply: { type: "boolean", default: false },
     },
   });
 
@@ -168,9 +185,65 @@ async function main(): Promise<void> {
         console.log(JSON.stringify({ sender, keys }, null, 2));
         return;
       }
+      case "replay-webhooks": {
+        const apply = values.apply;
+        const stage5 = createStage5RepositoryBundle(db);
+        const rows = await listPendingExternalSendDeadLetters(db, 500);
+        const counts = {
+          pending: rows.length,
+          replayed: 0,
+          unknownSend: 0,
+          unreadable: 0,
+          delivered: 0,
+          bounced: 0,
+          complained: 0,
+          suppressed: 0,
+        };
+        for (const row of rows) {
+          const parsed = postmarkWebhookEventSchema.safeParse(row.payloadJson);
+          if (!parsed.success) {
+            counts.unreadable += 1;
+            continue;
+          }
+          const origin = classifyPostmarkMessageOrigin(parsed.data.Metadata);
+          if (origin.kind !== "external_send") {
+            counts.unreadable += 1;
+            continue;
+          }
+          const event = toExternalSendWebhookEvent(parsed.data, origin.externalSendId);
+          if (!apply) {
+            const send = await findExternalEmailSendById(db, origin.externalSendId);
+            if (send === null) counts.unknownSend += 1;
+            else counts.replayed += 1;
+            continue;
+          }
+          const result = await applyExternalSendWebhookEvent(
+            {
+              sends: {
+                findById: (id) => findExternalEmailSendById(db, id),
+                recordDelivery: (id, status, eventAt, at) =>
+                  recordExternalEmailSendDelivery(db, id, status, eventAt, at),
+              },
+              suppressionList: stage5.suppressionList,
+              now: () => new Date(),
+            },
+            event,
+          );
+          if (!result.handled) {
+            counts.unknownSend += 1;
+            continue;
+          }
+          await stage5.webhookDeadLetter.markRetried(row.id, new Date());
+          counts.replayed += 1;
+          if (result.deliveryStatus !== null) counts[result.deliveryStatus] += 1;
+          if (result.suppressed !== null) counts.suppressed += 1;
+        }
+        console.log(JSON.stringify({ apply, ...counts }));
+        return;
+      }
       default:
         throw new Error(
-          "Usage: external-sender <configure|map-project|issue-key|revoke-key|pause|resume|show> [options]",
+          "Usage: external-sender <configure|map-project|issue-key|revoke-key|pause|resume|show|replay-webhooks> [options]",
         );
     }
   } finally {
