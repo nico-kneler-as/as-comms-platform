@@ -151,6 +151,9 @@ interface AudienceBuilderStepProps {
   readonly csvUploadSummary: CsvUploadSummary | null;
   readonly csvUploadPending: boolean;
   readonly csvUploadErrorMessage: string | null;
+  readonly csvNewsletterLeavers?: number | null;
+  readonly csvNewsletterLeaversErrorMessage?: string | null;
+  readonly onIncludeNewsletterLeaversChange?: (include: boolean) => void;
   readonly audienceListUploadSummary?: AudienceListUploadSummary | null;
   readonly audienceListUploadPending?: boolean;
   readonly audienceListUploadErrorMessage?: string | null;
@@ -204,6 +207,9 @@ export function AudienceBuilderStep({
   csvUploadSummary,
   csvUploadPending,
   csvUploadErrorMessage,
+  csvNewsletterLeavers = null,
+  csvNewsletterLeaversErrorMessage = null,
+  onIncludeNewsletterLeaversChange,
   audienceListUploadSummary = null,
   audienceListUploadPending = false,
   audienceListUploadErrorMessage = null,
@@ -268,6 +274,18 @@ export function AudienceBuilderStep({
         : initialFilter === "csv_upload"
           ? countState.count > 0
         : countState.count > 0);
+  // The count is every row in the file; show it without the people the notice
+  // below says won't get the email.
+  const csvLeftOut =
+    launchType !== "sms" &&
+    initialFilter === "csv_upload" &&
+    criteria.includeNewsletterLeavers !== true
+      ? (csvNewsletterLeavers ?? 0)
+      : 0;
+  const shownCountState = {
+    ...countState,
+    count: Math.max(0, countState.count - csvLeftOut),
+  };
 
   return (
     <section className="flex h-full flex-col">
@@ -275,7 +293,10 @@ export function AudienceBuilderStep({
 
       <div className="space-y-4">
         {hasPickedMode ? (
-          <AudienceCountPanel countState={countState} loading={countLoading} />
+          <AudienceCountPanel
+            countState={shownCountState}
+            loading={countLoading}
+          />
         ) : null}
 
         {hasPickedMode ? (
@@ -513,6 +534,19 @@ export function AudienceBuilderStep({
                   smsSummaryErrorMessage={smsCsvAudienceSummaryErrorMessage}
                   onUpload={onCsvUpload}
                 />
+
+                {launchType !== "sms" ? (
+                  <NewsletterLeaversNotice
+                    count={csvNewsletterLeavers}
+                    errorMessage={csvNewsletterLeaversErrorMessage}
+                    included={criteria.includeNewsletterLeavers === true}
+                    onIncludedChange={
+                      selectedSenderType === "org"
+                        ? undefined
+                        : onIncludeNewsletterLeaversChange
+                    }
+                  />
+                ) : null}
 
                 <AudiencePreviewList
                   rows={previewRows}
@@ -902,6 +936,67 @@ function CsvUploadPanel({
           </div>
         ) : null}
       </div>
+    </section>
+  );
+}
+
+/** People in an email CSV who already unsubscribed from the newsletter. */
+function NewsletterLeaversNotice({
+  count,
+  errorMessage,
+  included,
+  onIncludedChange,
+}: {
+  readonly count: number | null;
+  readonly errorMessage: string | null;
+  readonly included: boolean;
+  /** Absent when the sender can't include them (organization emails). */
+  readonly onIncludedChange?: ((included: boolean) => void) | undefined;
+}) {
+  if (errorMessage !== null) {
+    return (
+      <div
+        role="alert"
+        className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-800"
+      >
+        {`Couldn't check this file for newsletter unsubscribes: ${errorMessage}`}
+      </div>
+    );
+  }
+  if (count === null || count === 0) {
+    return null;
+  }
+
+  const people = `${count.toLocaleString()} ${count === 1 ? "person" : "people"}`;
+
+  return (
+    <section className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-950">
+      <div role="status">
+        <p className="font-semibold">
+          {`${people} in this file already unsubscribed from the newsletter`}
+        </p>
+        <p className="mt-1 text-[12px] leading-relaxed text-amber-900">
+          {included
+            ? "They will get this email. They are more likely to unsubscribe or mark it as spam."
+            : "They won't get this email."}
+        </p>
+      </div>
+      {onIncludedChange === undefined ? null : (
+        <label className="flex items-start gap-2 text-[12px] leading-relaxed">
+          <input
+            type="checkbox"
+            checked={included}
+            onChange={(event) => {
+              onIncludedChange(event.currentTarget.checked);
+            }}
+            className={cn("mt-0.5 h-4 w-4 accent-slate-900", FOCUS_RING)}
+          />
+          <span>
+            Send to them anyway. Use this only if they are active in this
+            project.
+          </span>
+        </label>
+      )}
     </section>
   );
 }

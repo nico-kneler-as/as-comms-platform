@@ -103,6 +103,21 @@ describe("use-new-campaign-wizard-state saved-draft fingerprint", () => {
     );
   });
 
+  it("notices including newsletter unsubscribes, and treats unset as off", () => {
+    const fingerprint = (includeNewsletterLeavers?: boolean) =>
+      JSON.stringify(
+        normalizeCriteriaForFingerprint({
+          ...onScreen,
+          ...(includeNewsletterLeavers === undefined
+            ? {}
+            : { includeNewsletterLeavers }),
+        }),
+      );
+
+    expect(fingerprint(false)).toBe(fingerprint());
+    expect(fingerprint(true)).not.toBe(fingerprint());
+  });
+
   it("notices a residence-state-only change", () => {
     const changed = { ...onScreen, states: ["MT" as const] };
 

@@ -310,6 +310,8 @@ export const audienceCriteriaSchema = z
       audienceCriteriaDefaults.salesforceListIds,
     ),
     audienceListId: z.string().trim().min(1).optional(),
+    // Project CSV emails leave out newsletter unsubscribes unless this is true.
+    includeNewsletterLeavers: z.boolean().optional(),
     exclusions: audienceExclusionsSchema.default(audienceCriteriaDefaults.exclusions),
     initialFilter: z
       .enum([

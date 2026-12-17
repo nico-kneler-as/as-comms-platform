@@ -631,6 +631,9 @@ function toStoredAudienceCriteria(
     ...(criteria.exclusions === undefined
       ? {}
       : { exclusions: criteria.exclusions }),
+    ...(criteria.includeNewsletterLeavers === undefined
+      ? {}
+      : { includeNewsletterLeavers: criteria.includeNewsletterLeavers }),
     ...(criteria.initialFilter === undefined
       ? {}
       : { initialFilter: criteria.initialFilter }),
@@ -2522,6 +2525,91 @@ export async function uploadBroadcastAudienceCsvAction(input: {
       error instanceof Error
         ? error.message
         : "Unable to import the CSV audience.",
+      true,
+    );
+  }
+}
+
+/**
+ * How many people in an email CSV are left out for having unsubscribed from
+ * the newsletter. For a project email it counts only those the sender could
+ * choose to include, so the number matches what that choice changes.
+ */
+export async function loadCsvNewsletterLeaversAction(input: {
+  readonly runId: string;
+  readonly kind: CampaignKind;
+}): Promise<UiResult<{ readonly count: number }>> {
+  await requireVolunteerSession();
+
+  try {
+    const runtime = await getStage1WebRuntime();
+    const run = await runtime.campaigns.campaignRuns.findById(input.runId);
+    if (run === null) {
+      return errorResult("campaign_not_found", "Broadcast draft not found.");
+    }
+    if (run.workspace !== "volunteers") {
+      return errorResult(
+        "campaign_workspace_mismatch",
+        "This broadcast belongs in a different workspace.",
+      );
+    }
+    if (run.launchType === "sms") {
+      return successResult({ count: 0 });
+    }
+
+    const at = new Date();
+    // The wizard can be ahead of the saved draft, so ask the send-time filter
+    // about the draft as it is on screen.
+    const applyFilter = (
+      members: readonly AudienceMember[],
+      includeNewsletterLeavers: boolean,
+    ) =>
+      createExclusionFilter({
+        repositories: {
+          campaignRuns: {
+            findById: () =>
+              Promise.resolve({
+                ...run,
+                kind: input.kind,
+                audienceListId: null,
+                audienceCriteria: {
+                  ...run.audienceCriteria,
+                  initialFilter: "csv_upload" as const,
+                  includeNewsletterLeavers,
+                },
+              }),
+          },
+          contactConsent: runtime.campaigns.contactConsent,
+          suppressionList: runtime.campaigns.suppressionList,
+          newsletterSuppressions: runtime.campaigns.newsletterSuppressions,
+          salesforceEmailOptOuts: runtime.campaigns.salesforceContactStates,
+          emailOptOuts: runtime.campaigns.emailOptOuts,
+        },
+      }).applyExclusions(members, run.id, at);
+
+    const leftOut = (
+      await applyFilter(
+        await loadUploadedAudience({
+          runId: run.id,
+          fromEmail: run.fromEmail,
+          projectId: run.projectId,
+        }),
+        false,
+      )
+    ).excluded.filter((member) => member.reason === "opted_out_newsletter");
+
+    return successResult({
+      count:
+        input.kind === "project"
+          ? (await applyFilter(leftOut, true)).eligible.length
+          : leftOut.length,
+    });
+  } catch (error) {
+    return errorResult(
+      "campaign_csv_newsletter_leavers_failed",
+      error instanceof Error
+        ? error.message
+        : "Unable to check the CSV for newsletter unsubscribes.",
       true,
     );
   }

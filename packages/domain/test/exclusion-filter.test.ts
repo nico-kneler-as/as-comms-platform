@@ -20,6 +20,7 @@ function buildRun(
     readonly projectId?: string | null;
     readonly initialFilter?: "csv_upload" | "salesforce_lists";
     readonly audienceListId?: string | null;
+    readonly includeNewsletterLeavers?: boolean;
   } = {},
 ): CampaignRunRecord {
   const projectId =
@@ -61,6 +62,9 @@ function buildRun(
       ...(input.initialFilter === undefined
         ? {}
         : { initialFilter: input.initialFilter }),
+      ...(input.includeNewsletterLeavers === undefined
+        ? {}
+        : { includeNewsletterLeavers: input.includeNewsletterLeavers }),
     },
     audienceSize: null,
     scheduledAt: null,
@@ -432,6 +436,55 @@ describe("createExclusionFilter", () => {
       excluded: [{ reason: "opted_out_newsletter" }],
     });
   });
+
+  it.each([
+    { includeNewsletterLeavers: undefined, eligible: ["new@example.org"] },
+    { includeNewsletterLeavers: false, eligible: ["new@example.org"] },
+    {
+      includeNewsletterLeavers: true,
+      eligible: ["left@example.org", "new@example.org"],
+    },
+  ])(
+    "leaves newsletter unsubscribes out of a project CSV email unless included (%o)",
+    async ({ includeNewsletterLeavers, eligible }) => {
+      const emails = [
+        "left@example.org",
+        "bounced@example.org",
+        "broad@example.org",
+        "left-all@example.org",
+        "new@example.org",
+      ];
+      const filter = createFilter({
+        run: buildRun("project", {
+          initialFilter: "csv_upload",
+          ...(includeNewsletterLeavers === undefined
+            ? {}
+            : { includeNewsletterLeavers }),
+        }),
+        newsletterSuppressedEmails: ["left@example.org", "left-all@example.org"],
+        newsletterCleanedEmails: ["bounced@example.org"],
+        newsletterSuppressionRows: [
+          {
+            email: "broad@example.org",
+            reason: "platform_optout",
+            source: "provider_event",
+            createdAt: new Date("2026-10-01T00:00:00.000Z"),
+          },
+        ],
+        ledgerAllEmails: ["left-all@example.org"],
+      });
+
+      const result = await filter.applyExclusions(
+        emails.map((frozenEmail) => ({ ...buildMember(null), frozenEmail })),
+        "run-project",
+        new Date("2026-12-17T12:00:00.000Z"),
+      );
+
+      expect(result.eligible.map((member) => member.frozenEmail)).toEqual(
+        eligible,
+      );
+    },
+  );
 
   it("keeps newsletter-suppressed project members eligible", async () => {
     const filter = createFilter({

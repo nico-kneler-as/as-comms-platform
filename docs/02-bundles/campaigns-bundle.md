@@ -73,6 +73,7 @@ Add one-to-many messaging inside the same product foundation, with Email first a
 - SMS Broadcasts are operationally trusted on the shipped Twilio worker path
 - run detail surfaces real persisted metrics rather than placeholders
 - project email runs support A/B subject tests and CSV audience import
+- CSV email audiences leave out newsletter unsubscribes by default; a project sender can include them per broadcast (`D-066`)
 - email run detail surfaces link clicks and bot/scanner breakdown when event data exists
 - newsletter subscribers stay separate from `contacts` (`D-051`)
 - org-scoped sends use `org_senders`, not `project_aliases` (`D-052`)

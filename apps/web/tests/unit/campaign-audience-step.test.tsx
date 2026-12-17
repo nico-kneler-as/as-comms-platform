@@ -383,6 +383,51 @@ describe("AudienceBuilderStep initial filter gate", () => {
     expect(markup).not.toContain("Audience filters");
   });
 
+  it("says who the CSV leaves out, and lets only project senders include them", () => {
+    const render = (
+      props: Partial<React.ComponentProps<typeof AudienceBuilderStep>>,
+    ) =>
+      renderToStaticMarkup(
+        <AudienceBuilderStep
+          {...baseProps}
+          hasPickedMode={true}
+          availableModes={["project_status", "specific", "csv_upload"]}
+          criteria={{ ...baseProps.criteria, initialFilter: "csv_upload" }}
+          countState={{ count: 783, hasAppliedFilters: true }}
+          csvNewsletterLeavers={327}
+          onIncludeNewsletterLeaversChange={() => undefined}
+          {...props}
+        />,
+      );
+
+    const project = render({});
+    expect(project).toContain(
+      "327 people in this file already unsubscribed from the newsletter",
+    );
+    expect(project).toContain("They won&#x27;t get this email.");
+    expect(project).toContain("Send to them anyway");
+    expect(project).toContain(">456<");
+
+    const included = render({
+      criteria: {
+        ...baseProps.criteria,
+        initialFilter: "csv_upload",
+        includeNewsletterLeavers: true,
+      },
+    });
+    expect(included).toContain("They will get this email.");
+    expect(included).toContain(">783<");
+
+    const org = render({ selectedSenderType: "org" });
+    expect(org).toContain("They won&#x27;t get this email.");
+    expect(org).not.toContain("Send to them anyway");
+
+    expect(render({ csvNewsletterLeavers: 0 })).not.toContain(
+      "already unsubscribed",
+    );
+    expect(render({ launchType: "sms" })).not.toContain("already unsubscribed");
+  });
+
   it("renders the SMS CSV reachability summary and dropped-row download", () => {
     const markup = renderToStaticMarkup(
       <AudienceBuilderStep
