@@ -3,7 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { POST as unsubscribeAllPost } from "../../app/u/[token]/all/route";
+import {
+  GET as unsubscribeAllGet,
+  POST as unsubscribeAllPost,
+} from "../../app/u/[token]/all/route";
 import { POST as unsubscribePost } from "../../app/u/[token]/confirm/route";
 import UnsubscribeTokenPage from "../../app/u/[token]/page";
 import { UnsubscribePageView } from "../../app/u/[token]/_components/unsubscribe-page-view";
@@ -672,6 +675,69 @@ describe("public unsubscribe page", () => {
     ]));
   });
 
+  it("opens a confirmation page from the footer's unsubscribe-from-all link without opting anyone out", async () => {
+    const response = await unsubscribeAllGet(
+      new Request("http://localhost/u/token-project/all"),
+      { params: Promise.resolve({ token: "token-project" }) },
+    );
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/u/token-project?scope=all");
+
+    const html = renderToStaticMarkup(
+      await UnsubscribeTokenPage({
+        params: Promise.resolve({ token: "token-project" }),
+        searchParams: Promise.resolve({ scope: "all" }),
+      }),
+    );
+    expect(html).toContain("Unsubscribe from all Adventure Scientists emails?");
+    expect(html).toContain('action="/u/token-project/all"');
+
+    const campaigns = (await getStage1WebRuntime()).campaigns;
+    expect(
+      await campaigns.contactConsent.listForContact("contact-unsubscribe"),
+    ).toHaveLength(0);
+    expect(
+      await campaigns.emailOptOuts.listEmails({ type: "all" }, new Date()),
+    ).not.toContain("taylor@example.org");
+  });
+
+  it("still asks to confirm leaving everything when only the project was unsubscribed", async () => {
+    await unsubscribePost(
+      new Request("http://localhost/u/token-project/confirm", { method: "POST" }),
+      { params: Promise.resolve({ token: "token-project" }) },
+    );
+    const html = renderToStaticMarkup(
+      await UnsubscribeTokenPage({
+        params: Promise.resolve({ token: "token-project" }),
+        searchParams: Promise.resolve({ scope: "all" }),
+      }),
+    );
+
+    expect(html).toContain('action="/u/token-project/all"');
+  });
+
+  it.each(["token-project", "token-project-csv", "token-org-csv", "token-insiders"])(
+    "confirms the all opt-out and stops offering it for %s",
+    async (token) => {
+      await unsubscribeAllPost(
+        new Request(`http://localhost/u/${token}/all`, { method: "POST" }),
+        { params: Promise.resolve({ token }) },
+      );
+
+      for (const searchParams of [{ all: "1" }, { scope: "all" }]) {
+        const html = renderToStaticMarkup(
+          await UnsubscribeTokenPage({
+            params: Promise.resolve({ token }),
+            searchParams: Promise.resolve(searchParams),
+          }),
+        );
+        expect(html).toContain("now unsubscribed from every Adventure Scientists");
+        expect(html).not.toContain(`action="/u/${token}/all"`);
+      }
+    },
+  );
+
   it("writes a newsletter suppression for a null-contact newsletter confirm click", async () => {
     const response = await unsubscribePost(
       new Request("http://localhost/u/token-news-null-contact/confirm", {
@@ -891,6 +957,7 @@ describe("public unsubscribe page", () => {
     const html = renderModel({
       state: "success",
       token: "token-project",
+      confirmAction: "confirm",
       variant: "project",
       headline: "You've been unsubscribed from Forests emails.",
       body:
@@ -911,6 +978,7 @@ describe("public unsubscribe page", () => {
     const html = renderModel({
       state: "success",
       token: "token-news",
+      confirmAction: "confirm",
       variant: "newsletter",
       headline: "You've been unsubscribed from the AS newsletter.",
       body:
@@ -931,6 +999,7 @@ describe("public unsubscribe page", () => {
     const html = renderModel({
       state: "success",
       token: "token-project",
+      confirmAction: "confirm",
       variant: "project",
       headline: "You've been unsubscribed from Forests emails.",
       body:
