@@ -10,6 +10,7 @@ interface PageProps {
   readonly searchParams: Promise<{
     readonly all?: string;
     readonly confirmed?: string;
+    readonly scope?: string;
   }>;
 }
 
@@ -28,6 +29,7 @@ export default async function UnsubscribeTokenPage({
     runtime,
     token: decodedToken,
     requestedAllBanner: query.all === "1",
+    requestedAllScope: query.scope === "all",
     confirmed: query.confirmed === "1" || query.all === "1",
   });
 

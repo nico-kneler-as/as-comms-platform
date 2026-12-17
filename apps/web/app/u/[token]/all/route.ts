@@ -31,6 +31,21 @@ async function findContactIdsOwningEmail(
   ];
 }
 
+/**
+ * The footer link "Unsubscribe from all Adventure Scientists emails" opens
+ * this URL with a GET. Show the confirmation page instead of opting out:
+ * email clients and security scanners open links too.
+ */
+export async function GET(
+  _request: Request,
+  context: { readonly params: Promise<{ readonly token: string }> },
+) {
+  const { token } = await context.params;
+  return redirectToAppPath(
+    `/u/${encodeURIComponent(decodeURIComponent(token))}?scope=all`,
+  );
+}
+
 export async function POST(
   _request: Request,
   context: { readonly params: Promise<{ readonly token: string }> },

@@ -8,6 +8,8 @@ import type { Stage1WebRuntime } from "@/src/server/stage1-runtime";
 export interface UnsubscribePageModel {
   readonly state: "pending" | "success" | "invalid";
   readonly token: string;
+  /** The POST route the confirm button submits to. */
+  readonly confirmAction: "confirm" | "all";
   readonly variant: "project" | "newsletter" | "list";
   readonly headline: string;
   readonly body: string;
@@ -133,6 +135,7 @@ function buildInvalidModel(token: string, footerAddress: string | null): Unsubsc
   return {
     state: "invalid",
     token,
+    confirmAction: "confirm",
     variant: "project",
     headline: "We couldn't find this unsubscribe link.",
     body:
@@ -259,6 +262,8 @@ export async function loadUnsubscribePageModel(input: {
   readonly runtime: Stage1WebRuntime;
   readonly token: string;
   readonly requestedAllBanner: boolean;
+  /** Arrived from the footer's "unsubscribe from all" link. */
+  readonly requestedAllScope?: boolean;
   readonly confirmed: boolean;
 }): Promise<UnsubscribePageModel> {
   const footerAddress = formatOrgAddress(await input.runtime.campaigns.orgSettings.read());
@@ -308,14 +313,45 @@ export async function loadUnsubscribePageModel(input: {
           )
         ).has(target.email.trim().toLowerCase())
       : false;
-  const allOptedOut = hasAllOptOut(consentRows);
+  // A recipient without a contact has no consent rows: the email ledger is the
+  // only place that says they left every list.
+  const allOptedOut =
+    hasAllOptOut(consentRows) ||
+    (
+      await input.runtime.campaigns.emailOptOuts.listEmails(
+        { type: "all" },
+        new Date(),
+      )
+    ).has(target.email.trim().toLowerCase());
   const alreadyOptedOut =
     scope.type === "list"
       ? listOptedOut
       : target.kind === "newsletter" && target.contactId === null
-      ? newsletterSuppression !== null
+      ? allOptedOut || newsletterSuppression !== null
       : allOptedOut || hasScopeOptOut(consentRows, scope);
-  const isSuccess = input.confirmed || alreadyOptedOut;
+  const requestedAllScope = input.requestedAllScope === true;
+  const isSuccess =
+    input.confirmed || (requestedAllScope ? allOptedOut : alreadyOptedOut);
+  const showAllBanner =
+    (input.requestedAllBanner || requestedAllScope) && allOptedOut;
+
+  if (requestedAllScope && !isSuccess) {
+    return {
+      state: "pending",
+      token: input.token,
+      confirmAction: "all",
+      variant: scope.type,
+      headline: "Unsubscribe from all Adventure Scientists emails?",
+      body:
+        "Click confirm to stop receiving every Adventure Scientists campaign email, across every project and the newsletter. Your project-team correspondence — replies to direct conversations, trip logistics, gear pickups — will keep flowing as usual.",
+      email: target.email,
+      ctaPrompt: null,
+      ctaLabel: null,
+      showAllBanner: false,
+      showAllCta: false,
+      footerAddress,
+    };
+  }
 
   if (scope.type === "list") {
     const listName = target.list.name ?? "this list";
@@ -323,6 +359,7 @@ export async function loadUnsubscribePageModel(input: {
       return {
         state: "pending",
         token: input.token,
+        confirmAction: "confirm",
         variant: "list",
         headline: `Unsubscribe from ${listName} emails?`,
         body: `Click confirm to stop receiving ${listName} emails. Other Adventure Scientists emails are not affected.`,
@@ -337,13 +374,14 @@ export async function loadUnsubscribePageModel(input: {
     return {
       state: "success",
       token: input.token,
+      confirmAction: "confirm",
       variant: "list",
       headline: `You've been unsubscribed from ${listName} emails.`,
       body: `You won't receive any more ${listName} emails. Other Adventure Scientists emails are not affected.`,
       email: target.email,
       ctaPrompt: "Want to unsubscribe from all Adventure Scientists emails instead?",
       ctaLabel: "Unsubscribe from all AS emails →",
-      showAllBanner: input.requestedAllBanner && allOptedOut,
+      showAllBanner,
       showAllCta: !allOptedOut,
       footerAddress,
     };
@@ -354,6 +392,7 @@ export async function loadUnsubscribePageModel(input: {
       return {
         state: "pending",
         token: input.token,
+        confirmAction: "confirm",
         variant: "newsletter",
         headline: "Unsubscribe from the AS newsletter?",
         body:
@@ -369,6 +408,7 @@ export async function loadUnsubscribePageModel(input: {
     return {
       state: "success",
       token: input.token,
+      confirmAction: "confirm",
       variant: "newsletter",
       headline: "You've been unsubscribed from the AS newsletter.",
       body:
@@ -377,7 +417,7 @@ export async function loadUnsubscribePageModel(input: {
       ctaPrompt:
         "Want to stop every Adventure Scientists email — project updates included?",
       ctaLabel: "Unsubscribe from all AS emails →",
-      showAllBanner: input.requestedAllBanner && allOptedOut,
+      showAllBanner,
       showAllCta: !allOptedOut,
       footerAddress,
     };
@@ -388,6 +428,7 @@ export async function loadUnsubscribePageModel(input: {
     return {
       state: "pending",
       token: input.token,
+      confirmAction: "confirm",
       variant: "project",
       headline: `Unsubscribe from ${projectName} emails?`,
       body:
@@ -403,6 +444,7 @@ export async function loadUnsubscribePageModel(input: {
   return {
     state: "success",
     token: input.token,
+    confirmAction: "confirm",
     variant: "project",
     headline: `You've been unsubscribed from ${projectName} emails.`,
     body:
@@ -411,7 +453,7 @@ export async function loadUnsubscribePageModel(input: {
     ctaPrompt:
       "Want to unsubscribe from all Adventure Scientists emails instead?",
     ctaLabel: "Unsubscribe from all AS emails →",
-    showAllBanner: input.requestedAllBanner && allOptedOut,
+    showAllBanner,
     showAllCta: !allOptedOut,
     footerAddress,
   };
