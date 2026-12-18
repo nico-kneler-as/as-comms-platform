@@ -26,6 +26,7 @@ import {
   loadAudienceStateCountsAction,
   loadMemberStatusCountsForProjects,
   loadSelectedAliasSignatureAction,
+  loadCsvNewsletterLeaversAction,
   loadSmsCsvAudienceSummaryAction,
   previewAudienceAction,
   resolveAudienceCountAction,
@@ -180,6 +181,7 @@ export function normalizeCriteriaForFingerprint(
     ...criteria,
     states: criteria.states ?? [],
     salesforceListIds: criteria.salesforceListIds ?? [],
+    includeNewsletterLeavers: criteria.includeNewsletterLeavers ?? false,
     exclusions: {
       salesforceListIds: criteria.exclusions?.salesforceListIds ?? [],
       useUploadedExclusions: criteria.exclusions?.useUploadedExclusions ?? false,
@@ -712,6 +714,11 @@ export function useNewCampaignWizardState({
   const [csvUploadErrorMessage, setCsvUploadErrorMessage] = useState<
     string | null
   >(null);
+  const [csvNewsletterLeavers, setCsvNewsletterLeavers] = useState<
+    number | null
+  >(null);
+  const [csvNewsletterLeaversErrorMessage, setCsvNewsletterLeaversErrorMessage] =
+    useState<string | null>(null);
   const [smsCsvAudienceSummary, setSmsCsvAudienceSummary] =
     useState<SmsCsvAudienceSummary | null>(null);
   const [smsCsvAudienceSummaryLoading, setSmsCsvAudienceSummaryLoading] =
@@ -791,6 +798,7 @@ export function useNewCampaignWizardState({
   const volunteerSearchRequestRef = useRef(0);
   const composePreviewRequestRef = useRef(0);
   const signatureRequestRef = useRef(0);
+  const csvNewsletterLeaversRequestRef = useRef(0);
   const smsCsvAudienceSummaryRequestRef = useRef(0);
   const savedFingerprintRef = useRef(initialSavedFingerprint);
   const savedUpdatedAtRef = useRef(draft.updatedAt);
@@ -1345,6 +1353,43 @@ export function useNewCampaignWizardState({
   ]);
 
   useEffect(() => {
+    const requestId = ++csvNewsletterLeaversRequestRef.current;
+    setCsvNewsletterLeavers(null);
+    setCsvNewsletterLeaversErrorMessage(null);
+    if (
+      currentStep !== 2 ||
+      launchType === "sms" ||
+      !hasPickedAudienceMode ||
+      criteria.initialFilter !== "csv_upload"
+    ) {
+      return;
+    }
+
+    void (async () => {
+      const result = await loadCsvNewsletterLeaversAction({
+        runId: draft.runId,
+        kind,
+      });
+      if (requestId !== csvNewsletterLeaversRequestRef.current) {
+        return;
+      }
+      if (result.ok) {
+        setCsvNewsletterLeavers(result.data.count);
+      } else {
+        setCsvNewsletterLeaversErrorMessage(result.message);
+      }
+    })();
+  }, [
+    criteria.initialFilter,
+    csvUploadVersion,
+    currentStep,
+    draft.runId,
+    hasPickedAudienceMode,
+    kind,
+    launchType,
+  ]);
+
+  useEffect(() => {
     if (
       currentStep !== 2 ||
       !hasPickedAudienceMode ||
@@ -1600,6 +1645,8 @@ export function useNewCampaignWizardState({
     setCsvUploadSummary,
     csvUploadErrorMessage,
     setCsvUploadErrorMessage,
+    csvNewsletterLeavers,
+    csvNewsletterLeaversErrorMessage,
     smsCsvAudienceSummary,
     smsCsvAudienceSummaryLoading,
     smsCsvAudienceSummaryErrorMessage,

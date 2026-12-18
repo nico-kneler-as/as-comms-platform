@@ -103,12 +103,17 @@ export interface ExclusionFilter {
  *   newsletter suppressions that may have meant more (see
  *   classifyNewsletterSuppression).
  * `honoursNewsletterSuppressions` is true for every newsletter email send and
- * for a project-less CSV email send (#734); never for SMS.
+ * for every CSV email send, with or without a project; never for SMS. A CSV can
+ * hold people who left us, unlike a project audience built from memberships.
+ * `includesNewsletterLeavers` is the sender's choice to email newsletter-only
+ * unsubscribes from a project CSV anyway. Bounced addresses and unsubscribes
+ * that may have meant more stay out.
  */
 export type RecipientExclusionScope =
   | {
       readonly type: "project" | "newsletter";
       readonly honoursNewsletterSuppressions: boolean;
+      readonly includesNewsletterLeavers?: boolean;
     }
   | { readonly type: "list"; readonly listId: string };
 
@@ -158,7 +163,14 @@ export function decideRecipientExclusion(
     return null;
   }
 
-  if (scope.honoursNewsletterSuppressions && facts.newsletterSuppression !== null) {
+  if (
+    scope.honoursNewsletterSuppressions &&
+    facts.newsletterSuppression !== null &&
+    !(
+      scope.includesNewsletterLeavers === true &&
+      facts.newsletterSuppression === "newsletter_only"
+    )
+  ) {
     return "opted_out_newsletter";
   }
   if (facts.allOptOut) {
@@ -195,9 +207,9 @@ function resolveScope(run: CampaignRunRecord): RecipientExclusionScope {
   return {
     type: "project",
     honoursNewsletterSuppressions:
-      isEmail &&
-      run.projectId === null &&
-      run.audienceCriteria.initialFilter === "csv_upload",
+      isEmail && run.audienceCriteria.initialFilter === "csv_upload",
+    includesNewsletterLeavers:
+      run.audienceCriteria.includeNewsletterLeavers === true,
   };
 }
 

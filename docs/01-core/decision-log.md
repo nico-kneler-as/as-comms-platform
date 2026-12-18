@@ -529,6 +529,14 @@ These entries were recorded on `2026-04-05` from the current repo canon and the 
 - Impact: no UI change. These records take the existing `auto_email` timeline path (`outbound-auto-email`, actor `Salesforce Flow`) and, per D-063, do not alter unread/New state, `lastInboundAt`, `lastOutboundAt`, unanswered state, or Sent counts.
 - Related refs: [decision-core.md](./decision-core.md) `D-064`, `D-039`, `D-063`; [stage-1-provider-ingest-matrix.md](../04-implementation-specs/stage-1-provider-ingest-matrix.md); [stage-1-capture-services.md](../stage-1-capture-services.md); [../../packages/integrations/src/capture-services/salesforce.ts](../../packages/integrations/src/capture-services/salesforce.ts); [../../apps/worker/src/ops/cleanup-salesforce-owner-scope.ts](../../apps/worker/src/ops/cleanup-salesforce-owner-scope.ts).
 
+### 2026-12-17 - CSV emails leave out newsletter unsubscribes by default (D-066)
+
+- Status: `locked`
+- Decision: an email broadcast whose audience is a CSV leaves out addresses in `newsletter_suppressions`, with or without a project. On a project CSV the sender can turn that off per broadcast (`criteria.includeNewsletterLeavers`, stored on the run, reset when a new file is uploaded); it lets in only `newsletter_only` unsubscribes. Bounced addresses, suppressions that may have meant more than the newsletter, "unsubscribe from all", Salesforce opt-outs and the suppression list always stay out. Project audiences built from memberships or subscriptions still ignore newsletter unsubscribes. SMS is unchanged.
+- Why: a CSV can hold people with no current relationship to the project. On the Whitebark Pine launch (2026-12-17, 783 CSV recipients) 327 had already unsubscribed from the newsletter, and 52 of the 55 opt-outs came from them (16% against under 1% for everyone else).
+- Impact: the audience step shows how many people are left out and, for project senders, a checkbox to include them; Review shows the final count. The rule lives in `resolveScope`, so freeze and the send-time re-check agree with the preview. An active volunteer who left only the newsletter is also left out of a project CSV unless the sender includes them.
+- Related refs: [decision-core.md](./decision-core.md) `D-066`, `D-051`; PRD #734, PRD #768; [../../packages/domain/src/exclusion-filter.ts](../../packages/domain/src/exclusion-filter.ts).
+
 ### 2026-11-06 - Broadcast audiences filter by state of residence (D-065)
 
 - Status: `locked`

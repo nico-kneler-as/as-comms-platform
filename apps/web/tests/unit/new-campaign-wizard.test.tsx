@@ -34,6 +34,8 @@ vi.mock("../../app/broadcasts/_lib/audience-data-source", () => ({
   loadAudienceStateCountsAction: loadAudienceStateCountsActionMock,
   loadMemberStatusCountsForProjects: loadMemberStatusCountsForProjectsMock,
   loadSelectedAliasSignatureAction: loadSelectedAliasSignatureActionMock,
+  loadCsvNewsletterLeaversAction: () =>
+    Promise.resolve({ ok: true, data: { count: 0 }, requestId: "leavers" }),
   loadSmsCsvAudienceSummaryAction: loadSmsCsvAudienceSummaryActionMock,
   getVolunteerExclusionBroadcastsAction: getVolunteerExclusionBroadcastsActionMock,
   previewVolunteerExclusionsAction: previewVolunteerExclusionsActionMock,

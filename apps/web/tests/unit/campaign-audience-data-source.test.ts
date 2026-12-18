@@ -13,6 +13,7 @@ import {
   saveCampaignWizardDraftAction,
   getAudienceBuilderBootstrap,
   loadAudienceStateCountsAction,
+  loadCsvNewsletterLeaversAction,
   loadSmsCsvAudienceSummaryAction,
   loadMemberStatusCountsForProjects,
   previewAudienceAction,
@@ -1704,6 +1705,94 @@ describe("campaign audience data source", () => {
         frozenAliasEmail: "corals@example.org",
       },
     ]);
+  });
+
+  it("counts the newsletter unsubscribes in a CSV and saves the choice to include them", async () => {
+    if (runtime === null) {
+      throw new Error("Expected runtime.");
+    }
+
+    await seedProject(runtime, {
+      projectId: "project-csv",
+      projectName: "Corals",
+      email: "corals@example.org",
+    });
+    await createProjectBroadcastDraft(runtime, {
+      runId: "run-csv-leavers",
+      projectId: "project-csv",
+      fromEmail: "corals@example.org",
+    });
+    await uploadBroadcastAudienceCsvAction({
+      runId: "run-csv-leavers",
+      csvText: [
+        "email",
+        "left@example.org",
+        "bounced@example.org",
+        "new@example.org",
+      ].join("\n"),
+    });
+    const { campaigns } = runtime.runtime;
+    await campaigns.newsletterSuppressions.upsert({
+      email: "left@example.org",
+      reason: "unsubscribed",
+      source: "mailchimp_import",
+    });
+    await campaigns.newsletterSuppressions.upsert({
+      email: "bounced@example.org",
+      reason: "cleaned",
+      source: "mailchimp_import",
+    });
+
+    // Only the person the sender could choose to include, not the bounce.
+    await expect(
+      loadCsvNewsletterLeaversAction({
+        runId: "run-csv-leavers",
+        kind: "project",
+      }),
+    ).resolves.toMatchObject({ ok: true, data: { count: 1 } });
+    // An organization email leaves both out and offers no choice.
+    await expect(
+      loadCsvNewsletterLeaversAction({
+        runId: "run-csv-leavers",
+        kind: "newsletter",
+      }),
+    ).resolves.toMatchObject({ ok: true, data: { count: 2 } });
+
+    const run = await campaigns.campaignRuns.findById("run-csv-leavers");
+    if (run === null) {
+      throw new Error("Expected run.");
+    }
+    const saved = await saveCampaignWizardDraftAction({
+      runId: run.id,
+      observedUpdatedAt: run.updatedAt,
+      launchType: run.launchType,
+      kind: run.kind,
+      name: run.name,
+      fromEmail: run.fromEmail,
+      replyToEmail: run.replyToEmail,
+      subjectTemplate: run.subjectTemplate,
+      subjectTemplateB: run.subjectTemplateB,
+      abTestEnabled: run.abTestEnabled,
+      bodyDesignJson: run.bodyDesignJson,
+      bodyHtmlTemplate: run.bodyHtmlTemplate,
+      bodyTextTemplate: null,
+      preheader: run.preheader,
+      audienceCriteria: {
+        ...run.audienceCriteria,
+        initialFilter: "csv_upload",
+        includeNewsletterLeavers: true,
+      },
+      audienceSize: 3,
+    });
+    expect(saved).toMatchObject({ ok: true });
+    await expect(
+      campaigns.campaignRuns.findById("run-csv-leavers"),
+    ).resolves.toMatchObject({
+      audienceCriteria: {
+        initialFilter: "csv_upload",
+        includeNewsletterLeavers: true,
+      },
+    });
   });
 
   it("accepts SMS CSV uploads, counts matched contacts, and reports dropped rows without project filtering", async () => {

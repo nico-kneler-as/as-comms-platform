@@ -35,6 +35,7 @@ interface ReviewStepProps {
   readonly states: readonly ResidenceStateCode[];
   /** People the Exclude step removed; already subtracted from audienceSize. */
   readonly skippedByExclusions?: number;
+  readonly skippedByConsent?: number;
   readonly smsPreviewData: {
     readonly selected: number;
     readonly reachable: number;
@@ -109,6 +110,7 @@ export function ReviewStep({
   audienceSize,
   states,
   skippedByExclusions = 0,
+  skippedByConsent = 0,
   smsPreviewData,
   sendMode,
   scheduleDate,
@@ -209,6 +211,9 @@ export function ReviewStep({
                     <span className="text-slate-900">{projectChipLabel}</span>
                     {skippedByExclusions > 0
                       ? ` · ${skippedByExclusions.toLocaleString()} skipped by your exclusions`
+                      : null}
+                    {skippedByConsent > 0
+                      ? ` · ${skippedByConsent.toLocaleString()} removed because they unsubscribed or bounced`
                       : null}
                   </span>
                 )

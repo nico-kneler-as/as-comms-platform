@@ -537,6 +537,8 @@ export function NewCampaignWizard({
     setCsvUploadSummary,
     csvUploadErrorMessage,
     setCsvUploadErrorMessage,
+    csvNewsletterLeavers,
+    csvNewsletterLeaversErrorMessage,
     smsCsvAudienceSummary,
     smsCsvAudienceSummaryLoading,
     smsCsvAudienceSummaryErrorMessage,
@@ -638,8 +640,11 @@ export function NewCampaignWizard({
     exclusions.previousRuns.length > 0 ||
     exclusions.salesforceListIds.length > 0 ||
     exclusions.useUploadedExclusions;
-  // With exclusions on, Review shows who actually gets it, not the raw audience.
-  const excludedPreview = hasExclusions ? exclusionPreview : null;
+  const isEmailCsv = !isSmsLaunch && criteria.initialFilter === "csv_upload";
+  // With exclusions on, or a CSV that may hold people who unsubscribed, Review
+  // shows who actually gets it, not the raw audience.
+  const excludedPreview =
+    hasExclusions || isEmailCsv ? exclusionPreview : null;
   const skippedByExclusions =
     excludedPreview === null
       ? 0
@@ -811,7 +816,14 @@ export function NewCampaignWizard({
       })();
     }, 300);
     return () => { window.clearTimeout(timer); };
-  }, [currentStep, draft.runId, exclusionKey, isSmsLaunch, reviewStepIndex]);
+  }, [
+    criteria.includeNewsletterLeavers,
+    currentStep,
+    draft.runId,
+    exclusionKey,
+    isSmsLaunch,
+    reviewStepIndex,
+  ]);
 
   function updateCriteria(
     mutator: (current: CampaignAudienceCriteria) => CampaignAudienceCriteria,
@@ -949,6 +961,11 @@ export function NewCampaignWizard({
 
         setCsvUploadSummary(result.data);
         setCsvUploadErrorMessage(null);
+        // Including newsletter unsubscribes is a choice about one file.
+        updateCriteria((current) => ({
+          ...current,
+          includeNewsletterLeavers: false,
+        }));
         if (launchType === "sms") {
           setCountState({
             count: 0,
@@ -1237,6 +1254,16 @@ export function NewCampaignWizard({
                   csvUploadSummary={csvUploadSummary}
                   csvUploadPending={csvUploadPending}
                   csvUploadErrorMessage={csvUploadErrorMessage}
+                  csvNewsletterLeavers={csvNewsletterLeavers}
+                  csvNewsletterLeaversErrorMessage={
+                    csvNewsletterLeaversErrorMessage
+                  }
+                  onIncludeNewsletterLeaversChange={(include) => {
+                    updateCriteria((current) => ({
+                      ...current,
+                      includeNewsletterLeavers: include,
+                    }));
+                  }}
                   audienceListUploadSummary={audienceListUploadSummary}
                   audienceListUploadPending={audienceListUploadPending}
                   audienceListUploadErrorMessage={
@@ -1431,6 +1458,9 @@ export function NewCampaignWizard({
                   }
                   states={criteria.states ?? []}
                   skippedByExclusions={skippedByExclusions}
+                  skippedByConsent={
+                    isEmailCsv ? (excludedPreview?.consentExcluded ?? 0) : 0
+                  }
                   smsPreviewData={smsPreview}
                   sendMode={sendMode}
                   scheduleDate={scheduleDate}
