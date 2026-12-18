@@ -27,6 +27,7 @@ export * from "./external-email-webhook.js";
 export * from "./external-sender-auth.js";
 export * from "./postmark-message-origin.js";
 export * from "./inbox-driving.js";
+export * from "./inbox-snippet-text.js";
 export * from "./merge-renderer.js";
 export * from "./notes.js";
 export * from "./campaign-timeline-summary.js";

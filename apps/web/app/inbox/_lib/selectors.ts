@@ -30,11 +30,13 @@ import {
   type ParsedPreview,
   parseCommunicationPreview,
   resolvePreferredMessagePreview,
+  resolveQuotedTextForDisplay,
   sanitizePreviewText,
   stripDriveAttachmentBareFilenames,
   stripInlineImagePlaceholders,
   stripDuplicateOutboundEcho,
   stripSignature,
+  toInboxRowSnippet,
   trimQuotedReplyContent,
 } from "./message-formatting";
 import type {
@@ -2767,6 +2769,13 @@ function buildTimelineEntry(input: {
     ),
     subject,
     body: renderableEmailBody,
+    fullBody:
+      input.item.family === "one_to_one_email"
+        ? resolveQuotedTextForDisplay({
+            rawBody: input.item.bodyPreview,
+            shownBody: renderableEmailBody,
+          })
+        : null,
     channel: timelineChannel(input.item),
     isUnread,
     isPreview: isPreviewTimelineItem(input.item),
@@ -3666,10 +3675,20 @@ async function loadLatestSubjectByCanonicalEventId(
   const sourceEvidenceIds = uniqueStrings(
     canonicalEvents.map((event) => event.sourceEvidenceId),
   );
+  const twilioSmsSids = uniqueStrings(
+    canonicalEvents
+      .filter(
+        (event) =>
+          event.channel === "sms" &&
+          event.provenance.primaryProvider === "twilio",
+      )
+      .map((event) => event.provenance.sourceRecordId),
+  );
   const [
     gmailDetails,
     salesforceCommunicationDetails,
     simpleTextingMessageDetails,
+    twilioSmsMessages,
   ] = await Promise.all([
     runtime.repositories.gmailMessageDetails.listBySourceEvidenceIds(
       sourceEvidenceIds,
@@ -3680,7 +3699,17 @@ async function loadLatestSubjectByCanonicalEventId(
     runtime.repositories.simpleTextingMessageDetails.listBySourceEvidenceIds(
       sourceEvidenceIds,
     ),
+    Promise.all(
+      twilioSmsSids.map((sid) =>
+        runtime.repositories.smsMessages.findByTwilioSid(sid),
+      ),
+    ),
   ]);
+  const twilioSmsBodyBySid = new Map(
+    twilioSmsMessages
+      .filter((message) => message !== null)
+      .map((message) => [message.twilioMessageSid, message.body]),
+  );
   const canonicalEventById = new Map(
     canonicalEvents.map((event) => [event.id, event]),
   );
@@ -3732,6 +3761,10 @@ async function loadLatestSubjectByCanonicalEventId(
               ]
             : [
                 simpleTextingDetail?.messageTextPreview,
+                event.provenance.primaryProvider === "twilio" &&
+                event.provenance.sourceRecordId !== null
+                  ? twilioSmsBodyBySid.get(event.provenance.sourceRecordId)
+                  : null,
                 salesforceDetail?.snippet,
               ],
       });
@@ -4802,8 +4835,8 @@ function toListItemViewModel(
       preview.subject,
     ),
     snippet:
-      preview.body ||
-      sanitizePreviewText(row.inboxProjection.snippet) ||
+      toInboxRowSnippet(preview.body) ||
+      toInboxRowSnippet(row.inboxProjection.snippet) ||
       fallbackLatestSubject(row.inboxProjection.lastEventType),
     latestChannel: mapChannel(row.inboxProjection.lastEventType),
     projectLabel: primaryProject?.projectName ?? null,
@@ -5286,7 +5319,7 @@ export async function getInboxUnifiedSearch(input: {
     const sanitizedSnippet =
       row.snippet === null
         ? null
-        : sanitizePreviewText(row.snippet) || row.snippet;
+        : toInboxRowSnippet(row.snippet) || null;
 
     return {
       contactId: row.contact.id,

@@ -246,6 +246,12 @@ export interface InboxTimelineEntryViewModel {
   readonly actorLabel: string;
   readonly subject: string | null;
   readonly body: string;
+  /**
+   * The whole original email text when `body` hides quoted mail, banners or
+   * signature junk; null or absent when nothing was hidden. Display only:
+   * the bubble offers it behind a "Show full message" control.
+   */
+  readonly fullBody?: string | null;
   readonly channel: InboxChannel | null;
   readonly isUnread: boolean;
   readonly isPreview: boolean;

@@ -1505,6 +1505,171 @@ describe("real inbox selectors", () => {
     }
   });
 
+  it("shows the Twilio SMS text in the inbox row instead of the placeholder", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    await seedInboxContact(runtime.context, {
+      contactId: "contact:twilio-row-preview",
+      salesforceContactId: null,
+      displayName: "Row Preview Volunteer",
+      primaryEmail: null,
+      primaryPhone: "+15550000009",
+    });
+    await runtime.context.client.exec(`
+      insert into sms_senders (
+        id, phone_e164, display_name, monthly_cap, is_active, created_at, updated_at
+      ) values (
+        'sender:twilio-row', '+15550000002', 'Adventure Scientists SMS', null, true,
+        '2026-05-03T12:00:00.000Z', '2026-05-03T12:00:00.000Z'
+      );
+    `);
+    await runtime.context.repositories.sourceEvidence.append({
+      id: "source:twilio-row-inbound",
+      provider: "twilio",
+      providerRecordType: "message",
+      providerRecordId: "SMrowpreview",
+      receivedAt: "2026-12-17T12:01:00.000Z",
+      occurredAt: "2026-12-17T12:01:00.000Z",
+      payloadRef: "twilio:webhooks/inbound:SMrowpreview",
+      idempotencyKey: "twilio:message:SMrowpreview",
+      checksum: "checksum:twilio-row-inbound",
+    });
+    await runtime.context.repositories.canonicalEvents.upsert({
+      id: "event:twilio-row-inbound",
+      contactId: "contact:twilio-row-preview",
+      eventType: "communication.sms.inbound",
+      channel: "sms",
+      occurredAt: "2026-12-17T12:01:00.000Z",
+      sourceEvidenceId: "source:twilio-row-inbound",
+      idempotencyKey: "twilio:message:SMrowpreview:communication.sms.inbound",
+      contentFingerprint: null,
+      provenance: {
+        primaryProvider: "twilio",
+        primarySourceEvidenceId: "source:twilio-row-inbound",
+        supportingSourceEvidenceIds: [],
+        winnerReason: "single_source",
+        sourceRecordType: "message",
+        sourceRecordId: "SMrowpreview",
+        messageKind: "one_to_one",
+        campaignRef: null,
+        threadRef: {
+          crossProviderCollapseKey: "+15550000009",
+          providerThreadId: "+15550000009",
+        },
+        direction: "inbound",
+        notes: null,
+      },
+      reviewState: "clear",
+    });
+    await runtime.context.repositories.smsMessages.insert({
+      id: "sms-message:twilio-row",
+      twilioMessageSid: "SMrowpreview",
+      direction: "inbound",
+      contactId: "contact:twilio-row-preview",
+      phoneE164: "+15550000009",
+      senderId: "sender:twilio-row",
+      broadcastRunId: null,
+      body: "Thank you",
+      segments: 1,
+      encoding: "GSM-7",
+      mediaUrls: null,
+      sendStatus: "received",
+      failedReason: null,
+      failedDetail: null,
+      sentAt: null,
+      receivedAt: new Date("2026-12-17T12:01:00.000Z"),
+      actorId: null,
+      createdAt: new Date("2026-12-17T12:01:00.000Z"),
+      updatedAt: new Date("2026-12-17T12:01:00.000Z"),
+    });
+    await seedInboxProjection(runtime.context, {
+      contactId: "contact:twilio-row-preview",
+      bucket: "New",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: "2026-12-17T12:01:00.000Z",
+      lastOutboundAt: null,
+      lastActivityAt: "2026-12-17T12:01:00.000Z",
+      snippet: "",
+      lastCanonicalEventId: "event:twilio-row-inbound",
+      lastEventType: "communication.sms.inbound",
+    });
+
+    const row = (await getInboxList()).items.find(
+      (item) => item.contactId === "contact:twilio-row-preview",
+    );
+
+    expect(row?.snippet).toBe("Thank you");
+  });
+
+  it("shows the inbox row preview as one line of plain text without HTML or quoted mail", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    await seedInboxContact(runtime.context, {
+      contactId: "contact:html-row-preview",
+      salesforceContactId: null,
+      displayName: "Html Row Volunteer",
+      primaryEmail: "html-row@example.org",
+      primaryPhone: null,
+    });
+    await seedInboxEmailEvent(runtime.context, {
+      id: "html-row-inbound",
+      contactId: "contact:html-row-preview",
+      occurredAt: "2026-12-11T16:23:00.000Z",
+      direction: "inbound",
+      subject: "Re: You're in, Robin",
+      snippet: "Ah, that's excellent.",
+      bodyTextPreview: [
+        "Ah, that's excellent. Thanks for accepting my application.",
+        "",
+        "________________________________",
+        "From: Whitebark Pine Project",
+        "Sent: Friday, December 11, 2026 8:24 AM",
+        "To: volunteer@example.com",
+        "Subject: You're in, Robin",
+        "",
+        "Your official Adventure Scientists Volunteer ID is 1234.",
+      ].join("\n"),
+    });
+    await seedInboxProjection(runtime.context, {
+      contactId: "contact:html-row-preview",
+      bucket: "New",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: "2026-12-11T16:23:00.000Z",
+      lastOutboundAt: null,
+      lastActivityAt: "2026-12-11T16:23:00.000Z",
+      snippet:
+        '<style>p {font-size: 14px;}</style><p><span style="font-size: 14px;">Ah, that is excellent.</span></p>',
+      lastCanonicalEventId: "event:html-row-inbound",
+      lastEventType: "communication.email.inbound",
+    });
+
+    const row = (await getInboxList()).items.find(
+      (item) => item.contactId === "contact:html-row-preview",
+    );
+
+    expect(row?.snippet).toBe(
+      "Ah, that's excellent. Thanks for accepting my application.",
+    );
+
+    const detail = await getInboxDetailTimeline("contact:html-row-preview");
+    const entry = detail?.timeline.find(
+      (item) => item.id.includes("html-row-inbound"),
+    );
+
+    expect(entry?.body).toBe(
+      "Ah, that's excellent. Thanks for accepting my application.",
+    );
+    expect(entry?.fullBody).toContain(
+      "Your official Adventure Scientists Volunteer ID is 1234.",
+    );
+  });
+
   it("renders third-party Gmail outbound body and sender identity instead of a generic event label", async () => {
     if (runtime === null) {
       throw new Error("Expected inbox test runtime");
@@ -5933,7 +6098,7 @@ describe("real inbox selectors", () => {
 
     expect(row).toMatchObject({
       latestSubject: "Outbound email sent",
-      snippet: "Hi Alice,\nThanks for jumping in to help with training.",
+      snippet: "Hi Alice, Thanks for jumping in to help with training.",
     });
     expect(latestEntry).toMatchObject({
       kind: "email-activity",
@@ -6047,7 +6212,7 @@ describe("real inbox selectors", () => {
 
     expect(row).toMatchObject({
       latestSubject: "Re: Glacier field training",
-      snippet: "Hi team,\nI can make the glacier training after all.",
+      snippet: "Hi team, I can make the glacier training after all.",
     });
     expect(latestEntry).toMatchObject({
       kind: "inbound-email",
@@ -6423,7 +6588,7 @@ describe("real inbox selectors", () => {
 
     expect(row).toMatchObject({
       latestSubject: "Re: Desert field plan",
-      snippet: "Hi Maria, thanks for jumping in.\nI'll follow up tomorrow.",
+      snippet: "Hi Maria, thanks for jumping in. I'll follow up tomorrow.",
     });
     expect(latestEntry).toMatchObject({
       kind: "email-activity",
