@@ -93,7 +93,10 @@ import {
   shouldHideAutomatedRowBody,
 } from "../../app/inbox/_components/inbox-timeline";
 import type { InboxTimelineEntryViewModel } from "../../app/inbox/_lib/view-models";
-import { classifySystemDivider } from "../../app/inbox/_components/inbox-timeline-system-divider";
+import {
+  classifySystemDivider,
+  SystemDivider,
+} from "../../app/inbox/_components/inbox-timeline-system-divider";
 import {
   BookOpenIcon,
   CheckCircleIcon,
@@ -943,6 +946,30 @@ describe("InboxTimeline", () => {
       tone: "sky",
       Icon: BookOpenIcon,
     });
+  });
+
+  it("shows a date-only lifecycle milestone with its date and no clock time", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SystemDivider, {
+        entry: {
+          ...baseEntry,
+          id: "timeline:completed-training",
+          kind: "system-event" as const,
+          occurredAt: "2025-10-27T00:00:00.000Z",
+          occurredAtLabel: "Oct 27, 2025",
+          isDateOnly: true,
+          body: "Completed training",
+        },
+        volunteerFirstName: "Zach",
+      }),
+    );
+
+    expect(markup).toContain('dateTime="2025-10-27"');
+    expect(markup).toContain(
+      'title="Oct 27, 2025 (date only, no time recorded)"',
+    );
+    expect(markup).toContain(">Oct 27, 2025</time>");
+    expect(markup).not.toMatch(/\d{1,2}:\d{2}/u);
   });
 
   it("classifies completed training before the generic training branch", () => {
