@@ -230,3 +230,46 @@ describe("inbox message formatting", () => {
     });
   });
 });
+
+describe("QA round 2 (2026-12-18) reply display fixes", () => {
+  it("does not cut a reply that starts with \"On\" at a later \"wrote:\"", () => {
+    const body = [
+      "On Saturday I went up to the plot and collected two samples.",
+      "The trail was snowy but fine.",
+      "",
+      "Thanks again!",
+      "",
+      "On Fri, Dec 12, 2026 at 9:00 AM Adventure Scientists <team@example.org> wrote:",
+      "> Here are the instructions.",
+    ].join("\n");
+
+    const trimmed = trimQuotedReplyContent(body);
+
+    expect(trimmed).toContain("On Saturday I went up to the plot");
+    expect(trimmed).toContain("The trail was snowy but fine.");
+    expect(trimmed).not.toContain("Here are the instructions.");
+  });
+
+  it("still cuts an attribution wrapped onto two lines", () => {
+    const body = [
+      "Sounds good.",
+      "",
+      "On Fri, Dec 12, 2026 at 9:00 AM Adventure Scientists Volunteer Team",
+      "<team@example.org> wrote:",
+      "> Here are the instructions.",
+    ].join("\n");
+
+    expect(trimQuotedReplyContent(body)).toBe("Sounds good.");
+  });
+
+  it("keeps a reply that is only a sign-off", () => {
+    expect(stripSignature("Thanks")).toBe("Thanks");
+    expect(stripSignature("Thanks,\nSamantha")).toBe("Thanks,\nSamantha");
+  });
+
+  it("still removes a sign-off under real text", () => {
+    expect(stripSignature("See you Saturday.\n\nThanks,\nSamantha")).toBe(
+      "See you Saturday.",
+    );
+  });
+});

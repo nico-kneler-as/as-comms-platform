@@ -509,20 +509,22 @@ export function splitQuotedReplyContent(value: string): {
 
   const boundaries = [
     /(?:\n|^)\s*On .+ wrote:\s*$/im,
-    /(?:\n|^)\s*On .+? wrote:\s*(?=\n|>)/is,
+    // At most one line break inside the attribution, so a reply that starts
+    // with \"On …\" is not cut at a later \"wrote:\".
+    /(?:\n|^)[ \t]*On [^\n]+?(?:\n[^\n]{0,120}?)? wrote:[ \t]*(?=\n|>)/i,
     // Gmail wraps a long attribution onto a second line ("…Monitoring\nwrote:"),
     // sometimes with nothing quoted after it.
     new RegExp(
       `(?:\\n|^)[ \\t]*On ${WEEKDAY_OR_MONTH_PATTERN}[^\\n]{0,200}\\d[^\\n]{0,200}\\n[^\\n]{0,120}?wrote:[ \\t]*(?=\\n|>|$)`,
       "i",
     ),
-    /(?:\n|^)\s*On .{0,300}? wrote:\s*$/is,
+    /(?:\n|^)[ \t]*On [^\n]{0,200}?(?:\n[^\n]{0,120}?)? wrote:\s*$/i,
     // Yahoo/AOL glue the attribution to the end of the sender's last line.
     new RegExp(
       `[ \\t\\u00a0]On ${WEEKDAY_OR_MONTH_PATTERN},? [^\\n]{0,40}\\d{4}[^\\n]{0,160}? wrote:[ \\t]*(?=\\n|$)`,
       "i",
     ),
-    /(?:\n|^)\s*El .+ escribi[oó]:\s*(?=\n|>|$)/is,
+    /(?:\n|^)[ \t]*El [^\n]+?(?:\n[^\n]{0,120}?)? escribi[oó]:[ \t]*(?=\n|>|$)/i,
     /(?:\n|^)\s*\*?From:\s?\*?\s*.+?\n\s*\*?(?:Date|Sent):\s?\*?\s.+/i,
     /(?:\n|^)\s*From:\s.+?(?:Date:|Sent:)\s.+/is,
     /(?:\n|^)\s*-{2,}\s*Original Message\s*-{2,}/im,
@@ -776,7 +778,30 @@ function isClosingMobileClientFooter(
   return hasTextBefore && linesAfter <= 6;
 }
 
+/**
+ * Removes the sign-off and signature block. A reply that is nothing but a
+ * sign-off ("Thanks", "Thanks, Samantha") is kept as written, so it never
+ * shows as an empty message.
+ */
 export function stripSignature(body: string): string {
+  const stripped = stripSignatureBlock(body);
+
+  if (stripped.length > 0) {
+    return stripped;
+  }
+
+  const normalized = body.replace(/\r\n?/g, "\n").trim();
+  const firstLine = (normalized.split("\n")[0] ?? "").trim();
+
+  return isStandaloneSignOffLine(firstLine) ||
+    /^(?:BEST|[Bb]est|THANKS|[Tt]hanks|[Tt]hank you|[Ww]armly|[Cc]heers|[Ss]incerely|[Rr]egards|[Ss]aludos)\b/u.test(
+      firstLine,
+    )
+    ? normalized
+    : "";
+}
+
+function stripSignatureBlock(body: string): string {
   const normalized = body.replace(/\r\n?/g, "\n").trim();
 
   if (normalized.length === 0) {
@@ -797,7 +822,9 @@ export function stripSignature(body: string): string {
     ) {
       // Cut at the delimiter, then let the sign-off rules below tidy the
       // closing ("Best,\nSam") that usually sits right above it.
-      return index === 0 ? "" : stripSignature(lines.slice(0, index).join("\n"));
+      return index === 0
+        ? ""
+        : stripSignatureBlock(lines.slice(0, index).join("\n"));
     }
   }
 
