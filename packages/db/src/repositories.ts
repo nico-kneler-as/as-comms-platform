@@ -12,6 +12,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   not,
   or,
   sql,
@@ -475,6 +476,18 @@ export interface Stage5RepositoryBundle {
     findByProviderMessageId(
       messageId: string,
     ): Promise<AudienceSnapshotRecord | null>;
+    /**
+     * Another snapshot of the same email address (case-insensitive) already
+     * marked unsubscribed between `from` and `to`. Postmark sends one
+     * SubscriptionChange per earlier message when a recipient unsubscribes
+     * once; this finds the one already recorded.
+     */
+    findOtherUnsubscribedForEmail(input: {
+      readonly email: string;
+      readonly excludeId: string;
+      readonly from: Date;
+      readonly to: Date;
+    }): Promise<AudienceSnapshotRecord | null>;
     /**
      * The snapshot row one contact got in one run (the "as sent" copy the
      * contact timeline opens). Null when the contact was not in the run.
@@ -9077,6 +9090,24 @@ export function createStage5RepositoryBundle(
           .select()
           .from(audienceSnapshots)
           .where(eq(audienceSnapshots.providerMessageId, messageId))
+          .limit(1);
+
+        return row === undefined ? null : mapAudienceSnapshotRow(row);
+      },
+
+      async findOtherUnsubscribedForEmail(input) {
+        const [row] = await db
+          .select()
+          .from(audienceSnapshots)
+          .where(
+            and(
+              sql`lower(${audienceSnapshots.frozenEmail}) = ${input.email.trim().toLowerCase()}`,
+              ne(audienceSnapshots.id, input.excludeId),
+              gte(audienceSnapshots.unsubscribedAt, input.from),
+              lte(audienceSnapshots.unsubscribedAt, input.to),
+            ),
+          )
+          .orderBy(asc(audienceSnapshots.unsubscribedAt))
           .limit(1);
 
         return row === undefined ? null : mapAudienceSnapshotRow(row);

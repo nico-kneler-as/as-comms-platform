@@ -382,6 +382,59 @@ describe("Houston broadcast items in the contact timeline", () => {
     });
   });
 
+  it("shows one unsubscribe when Postmark repeats it for older broadcasts", async () => {
+    const { bundle } = createBundle({
+      fixtures: [
+        postmarkEvent({
+          id: "evt_oct_delivered",
+          messageId: "pm-msg-oct",
+          activity: "delivered",
+          occurredAt: "2026-10-22T17:18:00.000Z",
+        }),
+        postmarkEvent({
+          id: "evt_sep_delivered",
+          messageId: "pm-msg-sep",
+          activity: "delivered",
+          occurredAt: "2026-09-24T20:54:00.000Z",
+        }),
+        postmarkEvent({
+          id: "evt_oct_unsub",
+          messageId: "pm-msg-oct",
+          activity: "unsubscribed",
+          occurredAt: "2026-10-25T19:21:36.000Z",
+        }),
+        postmarkEvent({
+          id: "evt_sep_unsub",
+          messageId: "pm-msg-sep",
+          activity: "unsubscribed",
+          occurredAt: "2026-10-26T07:36:00.000Z",
+        }),
+      ],
+      links: [
+        link({ providerMessageId: "pm-msg-oct", campaignRunId: "run_oct" }),
+        link({ providerMessageId: "pm-msg-sep", campaignRunId: "run_sep" }),
+      ],
+    });
+    const presenter = createStage1TimelinePresentationService(bundle);
+
+    const items = await presenter.listTimelineItemsByContactId("contact_1");
+
+    expect(items).toHaveLength(2);
+    const byRun = new Map(
+      items.map((item) => [
+        item.family === "campaign_email" ? item.campaignRunId : null,
+        item.family === "campaign_email" ? item.activitySummary : null,
+      ]),
+    );
+    expect(byRun.get("run_oct")).toMatchObject({
+      unsubscribedAt: "2026-10-25T19:21:36.000Z",
+    });
+    expect(byRun.get("run_sep")).toMatchObject({
+      deliveredAt: "2026-09-24T20:54:00.000Z",
+      unsubscribedAt: null,
+    });
+  });
+
   it("keeps two different broadcasts apart and uses variant B's subject", async () => {
     const { bundle } = createBundle({
       fixtures: [
