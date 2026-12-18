@@ -17,6 +17,7 @@ import type {
   InboxTimelineEntryViewModel,
 } from "../_lib/view-models";
 import { autolinkText } from "./_autolink";
+import { BroadcastEmailContent } from "./inbox-timeline-broadcast-email";
 import {
   EMAIL_BUBBLE_MAX_W,
   TIMELINE_GRID_COLUMNS,
@@ -118,59 +119,105 @@ function describeEventRow(input: {
   };
 }
 
-// Accepts every campaign activity type, but the returned visual state stays at
-// the four badges that exist; delivery-lifecycle types (delivered/bounced/
-// complained) fall through to "sent", the pre-existing default.
-function describeCampaignVisualState(
+type CampaignVisualState =
+  | "sent"
+  | "delivered"
+  | "opened"
+  | "clicked"
+  | "unsubscribed"
+  | "complained"
+  | "bounced";
+
+// The furthest a send got, failures first. Mailchimp-era rows only ever carry
+// opened/clicked/unsubscribed, so they keep their four badges; Houston rows add
+// Delivered, Bounced and Marked as spam.
+export function describeCampaignVisualState(
   activities: readonly Pick<
     InboxTimelineCampaignActivityViewModel,
     "activityType"
   >[],
-): "sent" | "opened" | "clicked" | "unsubscribed" {
-  if (activities.some((activity) => activity.activityType === "unsubscribed")) {
+): CampaignVisualState {
+  const has = (type: InboxTimelineCampaignActivityViewModel["activityType"]) =>
+    activities.some((activity) => activity.activityType === type);
+
+  if (has("bounced")) {
+    return "bounced";
+  }
+
+  if (has("complained")) {
+    return "complained";
+  }
+
+  if (has("unsubscribed")) {
     return "unsubscribed";
   }
 
-  if (activities.some((activity) => activity.activityType === "clicked")) {
+  if (has("clicked")) {
     return "clicked";
   }
 
-  if (activities.some((activity) => activity.activityType === "opened")) {
+  if (has("opened")) {
     return "opened";
+  }
+
+  if (has("delivered")) {
+    return "delivered";
   }
 
   return "sent";
 }
 
+const CAMPAIGN_STATE_BADGE: Record<
+  CampaignVisualState,
+  {
+    readonly label: string;
+    readonly Icon: ComponentType<{ className?: string }>;
+    readonly className: string;
+  }
+> = {
+  sent: {
+    label: "Sent",
+    Icon: CheckCircleIcon,
+    className: "bg-slate-50 text-slate-700",
+  },
+  delivered: {
+    label: "Delivered",
+    Icon: CheckCircleIcon,
+    className: "bg-slate-50 text-slate-700",
+  },
+  opened: {
+    label: "Opened",
+    Icon: EyeIcon,
+    className: "bg-indigo-50 text-indigo-700",
+  },
+  clicked: {
+    label: "Clicked",
+    Icon: MousePointerClickIcon,
+    className: "bg-emerald-50 text-emerald-700",
+  },
+  unsubscribed: {
+    label: "Unsubscribed",
+    Icon: XIcon,
+    className: "bg-rose-50 text-rose-700",
+  },
+  complained: {
+    label: "Marked as spam",
+    Icon: XIcon,
+    className: "bg-rose-50 text-rose-700",
+  },
+  bounced: {
+    label: "Bounced",
+    Icon: XIcon,
+    className: "bg-rose-50 text-rose-700",
+  },
+};
+
 function CampaignStateBadge({
   state,
 }: {
-  readonly state: ReturnType<typeof describeCampaignVisualState>;
+  readonly state: CampaignVisualState;
 }) {
-  const label =
-    state === "clicked"
-      ? "Clicked"
-      : state === "opened"
-        ? "Opened"
-        : state === "unsubscribed"
-          ? "Unsubscribed"
-          : "Sent";
-  const Icon =
-    state === "clicked"
-      ? MousePointerClickIcon
-      : state === "opened"
-        ? EyeIcon
-        : state === "unsubscribed"
-          ? XIcon
-          : CheckCircleIcon;
-  const className =
-    state === "clicked"
-      ? "bg-emerald-50 text-emerald-700"
-      : state === "opened"
-        ? "bg-indigo-50 text-indigo-700"
-        : state === "unsubscribed"
-          ? "bg-rose-50 text-rose-700"
-          : "bg-slate-50 text-slate-700";
+  const { label, Icon, className } = CAMPAIGN_STATE_BADGE[state];
 
   return (
     <span
@@ -318,7 +365,24 @@ export function TimelineAutomatedRow({
                   />
                 </div>
               </button>
-              {isExpanded && body.length > 0 ? (
+              {isExpanded && entry.broadcastEmailUrl !== undefined ? (
+                <div className="space-y-2 border-t border-slate-200 bg-white px-4 py-3">
+                  {campaignActivity.length > 0 ? (
+                    <p
+                      className="text-[11.5px] text-slate-500"
+                      data-testid="broadcast-status-line"
+                    >
+                      {campaignActivity
+                        .map((activity) => activity.label)
+                        .join(" · ")}
+                    </p>
+                  ) : null}
+                  <BroadcastEmailContent url={entry.broadcastEmailUrl} />
+                </div>
+              ) : null}
+              {isExpanded &&
+              entry.broadcastEmailUrl === undefined &&
+              body.length > 0 ? (
                 <div className="border-t border-slate-200 bg-white px-4 py-3">
                   <p
                     className={cn(

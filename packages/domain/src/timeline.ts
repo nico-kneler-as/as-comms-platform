@@ -9,8 +9,15 @@ import {
   type TimelineProjectionRow,
 } from "@as-comms/contracts";
 
+import {
+  attachBroadcastActivitySummaries,
+  findBroadcastTimelineLink,
+  loadBroadcastTimelineLinks,
+  renderBroadcastTimelineSubject,
+} from "./broadcast-timeline.js";
 import { buildOutboundEmailDuplicateFingerprint } from "./outbound-email-dedup.js";
 import type {
+  BroadcastTimelineLinkRecord,
   InternalNoteRecord,
   Stage1RepositoryBundle,
 } from "./repositories.js";
@@ -83,6 +90,10 @@ interface TimelinePresentationContext {
   readonly mailchimpDetailBySourceEvidenceId: ReadonlyMap<
     string,
     MailchimpCampaignActivityDetail
+  >;
+  readonly broadcastLinkByMessageId: ReadonlyMap<
+    string,
+    BroadcastTimelineLinkRecord
   >;
   readonly projectNameById: ReadonlyMap<string, string>;
   readonly expeditionNameById: ReadonlyMap<string, string>;
@@ -474,7 +485,9 @@ function campaignEmailPresentationPriority(
     case "unsubscribed":
       return 2;
     case "delivered":
-      return 1;
+      // A Houston broadcast has no "sent" event: delivery is the send, so it
+      // anchors the item at send time (later opens/clicks become its status).
+      return typeof item.campaignRunId === "string" ? 5 : 1;
   }
 }
 
@@ -988,14 +1001,18 @@ async function loadTimelinePresentationContext(
     readonly MailchimpCampaignActivityDetail[],
   ];
 
-  const [projectDimensions, expeditionDimensions] = await Promise.all([
-    repositories.projectDimensions.listByIds(
-      uniqueStrings(salesforceContexts.map((context) => context.projectId)),
-    ),
-    repositories.expeditionDimensions.listByIds(
-      uniqueStrings(salesforceContexts.map((context) => context.expeditionId)),
-    ),
-  ]);
+  const [projectDimensions, expeditionDimensions, broadcastLinkByMessageId] =
+    await Promise.all([
+      repositories.projectDimensions.listByIds(
+        uniqueStrings(salesforceContexts.map((context) => context.projectId)),
+      ),
+      repositories.expeditionDimensions.listByIds(
+        uniqueStrings(
+          salesforceContexts.map((context) => context.expeditionId),
+        ),
+      ),
+      loadBroadcastTimelineLinks(repositories, canonicalEvents),
+    ]);
   return {
     sourceEvidenceById,
     salesforceContextBySourceEvidenceId: new Map(
@@ -1022,6 +1039,7 @@ async function loadTimelinePresentationContext(
         detail,
       ]),
     ),
+    broadcastLinkByMessageId,
     projectNameById: new Map(
       projectDimensions.map((dimension) => [
         dimension.projectId,
@@ -1120,7 +1138,31 @@ function buildTimelineItemsFromRows(input: {
             salesforceCommunicationDetail?.sourceLabel ?? "Salesforce Flow",
         });
         break;
-      case "campaign_email":
+      case "campaign_email": {
+        const broadcastLink = findBroadcastTimelineLink(
+          event,
+          input.context.broadcastLinkByMessageId,
+        );
+
+        if (broadcastLink !== null) {
+          // A Houston broadcast: the run is the campaign, so all of a send's
+          // events share one collapse key and become one item.
+          items.push({
+            ...base,
+            family,
+            activityType: event.eventType.replace(
+              "campaign.email.",
+              "",
+            ) as CampaignEmailTimelineItem["activityType"],
+            campaignName: renderBroadcastTimelineSubject(broadcastLink),
+            campaignId: broadcastLink.campaignRunId,
+            audienceId: null,
+            snippet: "",
+            campaignRunId: broadcastLink.campaignRunId,
+          });
+          break;
+        }
+
         items.push({
           ...base,
           family,
@@ -1136,6 +1178,7 @@ function buildTimelineItemsFromRows(input: {
           snippet: mailchimpDetail?.snippet ?? "",
         });
         break;
+      }
       case "campaign_sms":
         items.push({
           ...base,
@@ -1246,11 +1289,13 @@ export function createStage1TimelinePresentationService(
         canonicalTimelineEvents,
       );
       const mergedCanonicalItems = collapseDuplicateTimelineItems({
-        canonicalItems: buildTimelineItemsFromRows({
-          timelineRows,
-          canonicalEventById,
-          context,
-        }),
+        canonicalItems: attachBroadcastActivitySummaries(
+          buildTimelineItemsFromRows({
+            timelineRows,
+            canonicalEventById,
+            context,
+          }),
+        ),
         canonicalEventById,
       });
       const canonicalItems = [
@@ -1296,11 +1341,13 @@ export function createStage1TimelinePresentationService(
         context,
       });
       const mergedCanonicalItems = collapseDuplicateTimelineItems({
-        canonicalItems: buildTimelineItemsFromRows({
-          timelineRows: rows,
-          canonicalEventById,
-          context,
-        }),
+        canonicalItems: attachBroadcastActivitySummaries(
+          buildTimelineItemsFromRows({
+            timelineRows: rows,
+            canonicalEventById,
+            context,
+          }),
+        ),
         canonicalEventById,
       });
       const canonicalItems = [

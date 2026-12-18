@@ -1037,6 +1037,29 @@ export interface CanonicalEventAudienceRepository {
   ): Promise<CanonicalEventAudienceRecord>;
 }
 
+/**
+ * One Houston broadcast email as one contact received it: the audience
+ * snapshot row Postmark's MessageID points at, plus the run's subject. The
+ * timeline uses it to show a Postmark event as "this broadcast" rather than a
+ * bare "Campaign email delivered".
+ */
+export interface BroadcastTimelineLinkRecord {
+  readonly providerMessageId: string;
+  readonly campaignRunId: string;
+  readonly runName: string | null;
+  /** The subject template this recipient got (A/B variant resolved). */
+  readonly subjectTemplate: string | null;
+  readonly frozenFirstName: string | null;
+  readonly frozenProjectName: string | null;
+  readonly frozenAliasEmail: string | null;
+}
+
+export interface BroadcastTimelineLinkRepository {
+  listByProviderMessageIds(
+    providerMessageIds: readonly string[],
+  ): Promise<readonly BroadcastTimelineLinkRecord[]>;
+}
+
 export interface Stage1RepositoryBundle {
   readonly sourceEvidence: SourceEvidenceRepository;
   readonly sourceEvidenceQuarantine: SourceEvidenceQuarantineRepository;
@@ -1058,6 +1081,11 @@ export interface Stage1RepositoryBundle {
   readonly salesforceReconciliationRuns: SalesforceReconciliationRunRepository;
   readonly simpleTextingMessageDetails: SimpleTextingMessageDetailRepository;
   readonly mailchimpCampaignActivityDetails: MailchimpCampaignActivityDetailRepository;
+  /**
+   * Optional so hand-built test bundles need not stub it; without it Postmark
+   * broadcast events render as before (no subject, one item per event).
+   */
+  readonly broadcastTimelineLinks?: BroadcastTimelineLinkRepository;
   readonly manualNoteDetails: ManualNoteDetailRepository;
   readonly internalNotes: InternalNoteRepository;
   readonly pendingOutbounds: PendingComposerOutboundRepository;

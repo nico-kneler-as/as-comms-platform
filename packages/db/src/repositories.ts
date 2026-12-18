@@ -476,6 +476,14 @@ export interface Stage5RepositoryBundle {
       messageId: string,
     ): Promise<AudienceSnapshotRecord | null>;
     /**
+     * The snapshot row one contact got in one run (the "as sent" copy the
+     * contact timeline opens). Null when the contact was not in the run.
+     */
+    findForRunAndContact?(
+      runId: string,
+      contactId: string,
+    ): Promise<AudienceSnapshotRecord | null>;
+    /**
      * Links a Postmark MessageID to a snapshot the send marked failed without
      * one (the batch outcome was unknown). Only a `failed` row of the given run
      * with no provider_message_id is linked; anything else returns null and is
@@ -5010,6 +5018,57 @@ function createStage1RepositoriesInternal(
       },
     },
 
+    broadcastTimelineLinks: {
+      async listByProviderMessageIds(providerMessageIds) {
+        const ids = [
+          ...new Set(providerMessageIds.map((id) => id.trim()).filter(Boolean)),
+        ];
+
+        if (ids.length === 0) {
+          return [];
+        }
+
+        const rows = await db
+          .select({
+            providerMessageId: audienceSnapshots.providerMessageId,
+            campaignRunId: audienceSnapshots.campaignRunId,
+            subjectVariant: audienceSnapshots.subjectVariant,
+            frozenFirstName: audienceSnapshots.frozenFirstName,
+            frozenProjectName: audienceSnapshots.frozenProjectName,
+            frozenAliasEmail: audienceSnapshots.frozenAliasEmail,
+            runName: campaignRuns.name,
+            subjectTemplate: campaignRuns.subjectTemplate,
+            subjectTemplateB: campaignRuns.subjectTemplateB,
+          })
+          .from(audienceSnapshots)
+          .innerJoin(
+            campaignRuns,
+            eq(campaignRuns.id, audienceSnapshots.campaignRunId),
+          )
+          .where(inArray(audienceSnapshots.providerMessageId, ids));
+
+        return rows.flatMap((row) =>
+          row.providerMessageId === null
+            ? []
+            : [
+                {
+                  providerMessageId: row.providerMessageId,
+                  campaignRunId: row.campaignRunId,
+                  runName: row.runName,
+                  // Same rule as the send path: variant B falls back to A.
+                  subjectTemplate:
+                    row.subjectVariant === "b"
+                      ? (row.subjectTemplateB ?? row.subjectTemplate)
+                      : row.subjectTemplate,
+                  frozenFirstName: row.frozenFirstName,
+                  frozenProjectName: row.frozenProjectName,
+                  frozenAliasEmail: row.frozenAliasEmail,
+                },
+              ],
+        );
+      },
+    },
+
     manualNoteDetails: {
       async listBySourceEvidenceIds(sourceEvidenceIds) {
         if (sourceEvidenceIds.length === 0) {
@@ -9018,6 +9077,22 @@ export function createStage5RepositoryBundle(
           .select()
           .from(audienceSnapshots)
           .where(eq(audienceSnapshots.providerMessageId, messageId))
+          .limit(1);
+
+        return row === undefined ? null : mapAudienceSnapshotRow(row);
+      },
+
+      async findForRunAndContact(runId, contactId) {
+        const [row] = await db
+          .select()
+          .from(audienceSnapshots)
+          .where(
+            and(
+              eq(audienceSnapshots.campaignRunId, runId),
+              eq(audienceSnapshots.contactId, contactId),
+            ),
+          )
+          .orderBy(asc(audienceSnapshots.createdAt))
           .limit(1);
 
         return row === undefined ? null : mapAudienceSnapshotRow(row);

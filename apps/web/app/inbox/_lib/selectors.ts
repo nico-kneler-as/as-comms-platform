@@ -1490,6 +1490,16 @@ function campaignHeadlineAndBody(
   readonly body: string;
 } {
   if (item.family === "campaign_email") {
+    if (typeof item.campaignRunId === "string") {
+      // A Houston broadcast: the headline is the subject the contact got. Its
+      // content opens on demand ("View email"), and the Postmark event label
+      // ("Campaign email delivered") is a status, not a body.
+      return {
+        headline: normalizeInlineText(item.campaignName),
+        body: "",
+      };
+    }
+
     const parsedPreview = parseCommunicationPreview(item.snippet);
     const headline =
       normalizeInlineText(item.campaignName) ??
@@ -2302,6 +2312,12 @@ function formatCampaignActivityLabel(
   occurredAtLabel: string,
 ): string {
   switch (activityType) {
+    case "delivered":
+      return `Delivered ${occurredAtLabel}`;
+    case "bounced":
+      return `Bounced ${occurredAtLabel}`;
+    case "complained":
+      return `Marked as spam ${occurredAtLabel}`;
     case "opened":
       return `Opened ${occurredAtLabel}`;
     case "clicked":
@@ -2313,6 +2329,49 @@ function formatCampaignActivityLabel(
   }
 }
 
+/**
+ * Houston (Postmark) broadcasts: the statuses the domain collected from every
+ * Postmark event of this send, in the order a send moves through them.
+ */
+function buildBroadcastActivityViewModels(input: {
+  readonly summary: NonNullable<
+    Extract<TimelineItem, { family: "campaign_email" }>["activitySummary"]
+  >;
+  readonly referenceNowIso: string;
+}): readonly InboxTimelineCampaignActivityViewModel[] {
+  const steps = [
+    ["delivered", input.summary.deliveredAt],
+    ["opened", input.summary.openedAt],
+    ["clicked", input.summary.clickedAt],
+    ["bounced", input.summary.bouncedAt],
+    ["complained", input.summary.complainedAt],
+    ["unsubscribed", input.summary.unsubscribedAt],
+  ] as const satisfies readonly (readonly [
+    Exclude<CampaignActivityType, "sent">,
+    string | null,
+  ])[];
+
+  return steps.flatMap(([activityType, occurredAt]) => {
+    if (occurredAt === null) {
+      return [];
+    }
+
+    const occurredAtLabel = formatRelativeTimestamp(
+      occurredAt,
+      input.referenceNowIso,
+    );
+
+    return [
+      {
+        activityType,
+        occurredAt,
+        occurredAtLabel,
+        label: formatCampaignActivityLabel(activityType, occurredAtLabel),
+      } satisfies InboxTimelineCampaignActivityViewModel,
+    ];
+  });
+}
+
 function buildCampaignActivityViewModels(input: {
   readonly item: Extract<TimelineItem, { family: "campaign_email" }>;
   readonly campaignActivitySummaryByCampaignId: Readonly<
@@ -2320,6 +2379,16 @@ function buildCampaignActivityViewModels(input: {
   >;
   readonly referenceNowIso: string;
 }): readonly InboxTimelineCampaignActivityViewModel[] {
+  if (
+    input.item.activitySummary !== undefined &&
+    input.item.activitySummary !== null
+  ) {
+    return buildBroadcastActivityViewModels({
+      summary: input.item.activitySummary,
+      referenceNowIso: input.referenceNowIso,
+    });
+  }
+
   const campaignId = input.item.campaignId;
 
   if (campaignId === null) {
@@ -2712,6 +2781,14 @@ function buildTimelineEntry(input: {
         : 0,
     attachments,
     campaignActivity,
+    ...(input.item.family === "campaign_email" &&
+    typeof input.item.campaignRunId === "string"
+      ? {
+          broadcastEmailUrl: `/api/inbox/contact/${encodeURIComponent(
+            input.item.contactId,
+          )}/broadcasts/${encodeURIComponent(input.item.campaignRunId)}`,
+        }
+      : {}),
     headerProjectLabel,
     ...(participantRows === undefined ? {} : { participantRows }),
     noteId: input.item.family === "internal_note" ? input.item.noteId : null,

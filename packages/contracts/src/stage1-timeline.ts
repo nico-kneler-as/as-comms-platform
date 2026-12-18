@@ -65,6 +65,18 @@ export const autoSmsTimelineItemSchema = timelineItemBaseSchema.extend({
 });
 export type AutoSmsTimelineItem = z.infer<typeof autoSmsTimelineItemSchema>;
 
+export const campaignEmailActivitySummarySchema = z.object({
+  deliveredAt: timestampSchema.nullable(),
+  openedAt: timestampSchema.nullable(),
+  clickedAt: timestampSchema.nullable(),
+  bouncedAt: timestampSchema.nullable(),
+  complainedAt: timestampSchema.nullable(),
+  unsubscribedAt: timestampSchema.nullable(),
+});
+export type CampaignEmailActivitySummary = z.infer<
+  typeof campaignEmailActivitySummarySchema
+>;
+
 export const campaignEmailTimelineItemSchema = timelineItemBaseSchema.extend({
   family: z.literal("campaign_email"),
   activityType: campaignEmailActivityTypeSchema,
@@ -72,6 +84,18 @@ export const campaignEmailTimelineItemSchema = timelineItemBaseSchema.extend({
   campaignId: nullableStringSchema,
   audienceId: nullableStringSchema,
   snippet: z.string(),
+  /**
+   * Houston (Postmark) broadcasts only: the campaign run this email belongs
+   * to, linked exactly through the Postmark MessageID. Lets the UI open the
+   * email as it was sent. Absent/null for Mailchimp-era items.
+   */
+  campaignRunId: nullableStringSchema.optional(),
+  /**
+   * Houston (Postmark) broadcasts only: the first time each delivery event
+   * happened for this contact and run. All of a send's events collapse into
+   * one timeline item; this keeps the statuses they carried.
+   */
+  activitySummary: campaignEmailActivitySummarySchema.nullable().optional(),
 });
 export type CampaignEmailTimelineItem = z.infer<
   typeof campaignEmailTimelineItemSchema
@@ -101,7 +125,10 @@ export const oneToOneEmailTimelineItemSchema = timelineItemBaseSchema.extend({
   threadId: nullableStringSchema,
   rfc822MessageId: nullableStringSchema.optional(),
   inReplyToRfc822: nullableStringSchema.optional(),
-  sendStatus: z.enum(["pending", "confirmed", "failed", "orphaned"]).nullable().optional(),
+  sendStatus: z
+    .enum(["pending", "confirmed", "failed", "orphaned"])
+    .nullable()
+    .optional(),
   failedReason: z.string().nullable().optional(),
   failedDetail: z.string().nullable().optional(),
   attachmentCount: z.number().int().nonnegative().optional(),
