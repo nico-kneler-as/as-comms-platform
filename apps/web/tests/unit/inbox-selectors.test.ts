@@ -8173,6 +8173,97 @@ describe("real inbox selectors", () => {
     ]);
   });
 
+  it("renders a pending composer reply on the right side with its body before capture reconciles it", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    // Regression: Aeryle Kuehn, 2026-12-17. A reply sent from the Whitebark
+    // Pine alias rendered on the LEFT with an EMPTY body while "sending" and
+    // until Gmail capture reconciled it. The pending row carries no From
+    // header, so the bubble-side resolver could not see the sending alias.
+    await seedOperatorUser(runtime);
+    await runtime.context.repositories.projectDimensions.upsert({
+      projectId: "project:whitebark",
+      projectName: "Whitebark Pine",
+      projectAlias: "Whitebark Pine",
+      source: "salesforce",
+      isActive: true,
+    });
+    await runtime.context.settings.aliases.create({
+      id: "alias:whitebark",
+      alias: "whitebark@adventurescientists.org",
+      signature: "",
+      projectId: "project:whitebark",
+      createdAt: new Date("2026-04-01T00:00:00.000Z"),
+      updatedAt: new Date("2026-04-01T00:00:00.000Z"),
+      createdBy: null,
+      updatedBy: null,
+    });
+    await seedInboxContact(runtime.context, {
+      contactId: "contact:pending-reply-side",
+      salesforceContactId: null,
+      displayName: "Pending Reply Side",
+      primaryEmail: "pending-reply-side@example.org",
+      primaryPhone: null,
+    });
+    const priorInbound = await seedInboxEmailEvent(runtime.context, {
+      id: "pending-reply-side-inbound-1",
+      contactId: "contact:pending-reply-side",
+      occurredAt: "2026-12-17T15:00:00.000Z",
+      direction: "inbound",
+      subject: "Seed collection question",
+      snippet: "Where do I mail the cones?",
+      fromHeader: "Pending Reply Side <pending-reply-side@example.org>",
+      toHeader: "whitebark@adventurescientists.org",
+      projectInboxAlias: "whitebark@adventurescientists.org",
+    });
+    await seedInboxProjection(runtime.context, {
+      contactId: "contact:pending-reply-side",
+      bucket: "Opened",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: "2026-12-17T15:00:00.000Z",
+      lastOutboundAt: null,
+      lastActivityAt: "2026-12-17T15:00:00.000Z",
+      snippet: "Where do I mail the cones?",
+      lastCanonicalEventId: priorInbound.canonicalEventId,
+      lastEventType: "communication.email.inbound",
+    });
+    await runtime.context.repositories.pendingOutbounds.insert({
+      id: "pending-reply-side-1",
+      fingerprint: "fp:pending-reply-side-1",
+      actorId: "user:operator",
+      canonicalContactId: "contact:pending-reply-side",
+      projectId: "project:whitebark",
+      fromAlias: "whitebark@adventurescientists.org",
+      toEmailNormalized: "pending-reply-side@example.org",
+      subject: "Re: Seed collection question",
+      bodyPlaintext:
+        "Hi Aeryle,\n\nThank you for letting us know, and I'm sorry about the blank page. Please mail the cones to the Bozeman office.\n\nBest,\nNico\nTracking Whitebark Pine Team",
+      bodyHtml: null,
+      bodySha256: "sha256:pending-reply-side-1",
+      attachmentMetadata: [],
+      gmailThreadId: "thread:contact:pending-reply-side",
+      inReplyToRfc822: "<inbound-1@mail.gmail.com>",
+      attemptedAt: "2026-12-17T15:30:00.000Z",
+    });
+
+    const detail = await getInboxDetail("contact:pending-reply-side");
+    const pendingEntry = detail?.timeline.find(
+      (entry) => entry.id === "pending-outbound:pending-reply-side-1",
+    );
+
+    expect(pendingEntry).toMatchObject({
+      kind: "outbound-email",
+      sendStatus: "pending",
+      sideOfBubble: "right",
+    });
+    expect(pendingEntry?.body).toContain(
+      "Please mail the cones to the Bozeman office.",
+    );
+  });
+
   it("prefers canonical attachments over pending metadata after reconciliation", async () => {
     if (runtime === null) {
       throw new Error("Expected inbox test runtime");
