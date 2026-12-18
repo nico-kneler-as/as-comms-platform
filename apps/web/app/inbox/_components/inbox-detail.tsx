@@ -56,8 +56,8 @@ import { InboxComposerReplyBar } from "./inbox-composer";
 import { InboxContactRail } from "./inbox-contact-rail";
 import { TimelineSkeleton } from "./inbox-loading";
 import { InboxTimeline } from "./inbox-timeline";
+import { UnresolvedBanner } from "./unresolved-banner";
 import {
-  AlertTriangleIcon,
   ArchiveBoxIcon,
   ArchiveRestoreIcon,
   FlagIcon,
@@ -90,23 +90,6 @@ function unresolvedChipTitle(
   );
 
   return labels.length === 0 ? undefined : labels.join(" · ");
-}
-
-function formatUnresolvedMatchLabel(
-  unresolvedCase: InboxDetailSummaryViewModel["contact"]["unresolvedCases"][number],
-): string {
-  const labels = unresolvedCase.otherContacts.map((otherContact) =>
-    otherContact.email === null
-      ? otherContact.displayName
-      : `${otherContact.displayName} (${otherContact.email})`,
-  );
-  const joinedLabels = labels.join(" · ");
-
-  if (unresolvedCase.moreCount === 0) {
-    return joinedLabels;
-  }
-
-  return `${joinedLabels} +${unresolvedCase.moreCount.toString()} more`;
 }
 
 const REPLY_SUBJECT_PREFIX_PATTERN = /^\s*(?:(?:re|fwd?)\s*:\s*)+/i;
@@ -1298,42 +1281,3 @@ function useOptimisticBooleanToggle({
   } as const;
 }
 
-function UnresolvedBanner({
-  unresolvedCases,
-}: {
-  readonly unresolvedCases: InboxDetailSummaryViewModel["contact"]["unresolvedCases"];
-}) {
-  return (
-    <div
-      className={`flex items-start gap-2 border-b border-amber-200 px-6 py-2.5 ${TONE_CLASSES.amber.subtle}`}
-      role="status"
-    >
-      <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-amber-600" />
-      {unresolvedCases.length === 0 ? (
-        <span className="text-sm font-medium text-amber-900">
-          Unresolved items need attention
-        </span>
-      ) : (
-        <div className="min-w-0 space-y-2">
-          {unresolvedCases.map((unresolvedCase, index) => (
-            <div
-              key={`${unresolvedCase.kind}:${unresolvedCase.reasonLabel}:${index.toString()}`}
-            >
-              <p className="text-sm text-amber-900">
-                <span className="font-semibold">
-                  {unresolvedCase.reasonLabel}
-                </span>{" "}
-                {unresolvedCase.explanation}
-              </p>
-              {unresolvedCase.otherContacts.length > 0 ? (
-                <p className="text-xs text-amber-800">
-                  Matches: {formatUnresolvedMatchLabel(unresolvedCase)}
-                </p>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
