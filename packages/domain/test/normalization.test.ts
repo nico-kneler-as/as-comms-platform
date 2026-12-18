@@ -354,6 +354,7 @@ function buildContext(input: {
   readonly auditEvidence?: readonly AuditEvidenceRecord[];
   readonly pendingOutbounds?: readonly PendingComposerOutboundRecord[];
   readonly sourceProvider?: SourceEvidenceRecord["provider"];
+  readonly smsMessageBodiesByTwilioSid?: Readonly<Record<string, string>>;
   readonly onContactIdentityUpsert?: (record: ContactIdentityRecord) => void;
   readonly onContactMembershipUpsert?: (
     record: ContactMembershipRecord,
@@ -854,7 +855,35 @@ function buildContext(input: {
     smsMessages: {
       insert: (record) => Promise.resolve(record),
       bulkInsert: () => Promise.resolve(),
-      findByTwilioSid: () => Promise.resolve(null),
+      findByTwilioSid: (sid) => {
+        const body = input.smsMessageBodiesByTwilioSid?.[sid];
+
+        return Promise.resolve(
+          body === undefined
+            ? null
+            : {
+                id: `sms-message:${sid}`,
+                twilioMessageSid: sid,
+                direction: "inbound",
+                contactId: contact.id,
+                phoneE164: "+15550000008",
+                senderId: "sender:test",
+                broadcastRunId: null,
+                body,
+                segments: 1,
+                encoding: "GSM-7",
+                mediaUrls: null,
+                sendStatus: "received",
+                failedReason: null,
+                failedDetail: null,
+                sentAt: null,
+                receivedAt: new Date("2026-04-24T10:00:00.000Z"),
+                actorId: null,
+                createdAt: new Date("2026-04-24T10:00:00.000Z"),
+                updatedAt: new Date("2026-04-24T10:00:00.000Z"),
+              },
+        );
+      },
       findLatestByStatuses: () => Promise.resolve(null),
       hasInboundForPhone: () => Promise.resolve(false),
       listByBroadcastRun: () => Promise.resolve([]),
@@ -2213,6 +2242,94 @@ describe("rebuildInboxProjectionForContact snippet selection", () => {
       lastEventType: "campaign.email.sent",
       lastCanonicalEventId: campaignSent.id,
     });
+  });
+});
+
+describe("rebuildInboxProjectionForContact plain-text snippets", () => {
+  it("uses the Twilio SMS body as the snippet for an inbound SMS", async () => {
+    const inboundSms = buildEvent({
+      key: "snippet-twilio-inbound",
+      occurredAt: "2026-04-24T10:00:00.000Z",
+      eventType: "communication.sms.inbound",
+      direction: "inbound",
+      provider: "twilio",
+    });
+    const campaignOpened = buildEvent({
+      key: "snippet-twilio-then-open",
+      occurredAt: "2026-04-24T12:00:00.000Z",
+      eventType: "campaign.email.opened",
+      direction: null,
+      provider: "mailchimp",
+      sourceRecordType: "campaign_activity",
+      messageKind: "campaign",
+    });
+    const context = buildContext({
+      events: [inboundSms, campaignOpened],
+      smsMessageBodiesByTwilioSid: {
+        "twilio:snippet-twilio-inbound": "Thank you",
+      },
+    });
+
+    const projection = await rebuildInboxProjectionForContact(
+      context.normalization.persistence,
+      inboundSms.contactId,
+    );
+
+    expect(projection).toMatchObject({
+      snippet: "Thank you",
+      lastEventType: "campaign.email.opened",
+    });
+  });
+
+  it("stores HTML message previews as plain text", async () => {
+    const outbound = buildEvent({
+      key: "snippet-html-outbound",
+      occurredAt: "2026-04-24T10:00:00.000Z",
+      direction: "outbound",
+    });
+    const context = buildContext({
+      events: [outbound],
+      gmailMessageDetails: [
+        {
+          ...buildGmailDetail({
+            key: "snippet-html-outbound",
+            direction: "outbound",
+            bodyTextPreview: "",
+          }),
+          snippetClean:
+            '<p><span style="font-size: 14px;">Hi Mar,</span></p><p>Your kit has shipped.</p>',
+        },
+      ],
+    });
+
+    const projection = await rebuildInboxProjectionForContact(
+      context.normalization.persistence,
+      outbound.contactId,
+    );
+
+    expect(projection?.snippet).toBe("Hi Mar, Your kit has shipped.");
+  });
+});
+
+describe("applyNormalizedCanonicalEvent plain-text snippets", () => {
+  it("stores an incoming HTML snippet as plain text", async () => {
+    const inbound = buildEvent({
+      key: "ingest-html-inbound",
+      occurredAt: "2026-04-24T12:00:00.000Z",
+      direction: "inbound",
+    });
+    const context = buildContext({ events: [] });
+
+    const result = await applyReplayEvent(context, inbound, {
+      snippet: "<div>Thanks &amp; see you <b>Saturday</b></div>",
+    });
+
+    expect(result.outcome).toBe("applied");
+    if (result.outcome !== "applied") {
+      return;
+    }
+
+    expect(result.inboxProjection?.snippet).toBe("Thanks & see you Saturday");
   });
 });
 

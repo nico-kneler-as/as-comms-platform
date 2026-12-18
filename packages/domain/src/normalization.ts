@@ -1,3 +1,4 @@
+import { toInboxSnippetText } from "./inbox-snippet-text.js";
 import {
   canonicalEventTypeValues,
   canonicalEventSchema,
@@ -719,10 +720,10 @@ export function reduceInboxProjection(input: {
     snippet: incomingIsLatestKnown
       ? pickIngestSnippet({
           incomingEventType: input.canonicalEvent.eventType,
-          incomingSnippet: input.snippet,
+          incomingSnippet: toInboxSnippetText(input.snippet),
           existingSnippet: existing?.snippet,
         })
-      : (existing?.snippet ?? input.snippet),
+      : (existing?.snippet ?? toInboxSnippetText(input.snippet)),
     archivedAt: existing?.archivedAt ?? null,
     lastCanonicalEventId: incomingIsLatestKnown
       ? input.canonicalEvent.id
@@ -1648,6 +1649,34 @@ async function findOutboundEmailDuplicateMatch(
   return null;
 }
 
+/**
+ * Twilio SMS bodies live in `sms_messages`, keyed by the message SID that
+ * the canonical event carries as its source record id. Without this the
+ * rebuilt row showed the "Inbound SMS received" placeholder.
+ */
+async function loadTwilioSmsSnippet(
+  persistence: Stage1PersistenceService,
+  event: CanonicalEventRecord,
+): Promise<string | null> {
+  if (
+    event.provenance.primaryProvider !== "twilio" ||
+    !event.eventType.startsWith("communication.sms.")
+  ) {
+    return null;
+  }
+
+  const sid = event.provenance.sourceRecordId;
+
+  if (sid === null || sid.trim().length === 0) {
+    return null;
+  }
+
+  const message = await persistence.repositories.smsMessages.findByTwilioSid(sid);
+  const body = message?.body.trim() ?? "";
+
+  return body.length > 0 ? body : null;
+}
+
 function resolveInboxSnippet(
   event: CanonicalEventRecord,
   detailMaps: ProviderDetailMaps,
@@ -1928,7 +1957,10 @@ export async function rebuildInboxProjectionForContact(
     lastInboundAt,
     lastOutboundAt,
     lastActivityAt,
-    snippet: resolveInboxSnippet(snippetEvent, detailMaps),
+    snippet: toInboxSnippetText(
+      (await loadTwilioSmsSnippet(persistence, snippetEvent)) ??
+        resolveInboxSnippet(snippetEvent, detailMaps),
+    ),
     archivedAt: existing?.archivedAt ?? null,
     lastCanonicalEventId: latestEvent.id,
     lastEventType: latestEvent.eventType,

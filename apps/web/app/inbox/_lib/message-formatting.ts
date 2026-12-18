@@ -41,8 +41,11 @@ const STRUCTURED_EMAIL_PARAGRAPH_STARTERS = [
   "Saludos,",
 ] as const;
 
-const SIGNATURE_SEPARATOR_PATTERN = /^(?:---|--\s)$/;
+const SIGNATURE_SEPARATOR_PATTERN = /^(?:---|--)$/;
 const SENT_WITH_SIGNATURE_PATTERN = /^Sent with\b/i;
+// Mobile-client footers that only ever close a message.
+const MOBILE_CLIENT_FOOTER_PATTERN =
+  /^(?:Get Outlook for (?:iOS|Android)|Sent from my (?:iPhone|iPad|Android|Galaxy|mobile device|Samsung)\b.*|Sent from Yahoo Mail\b.*|Sent from Mail for Windows\b.*)$/i;
 const SIGN_OFF_PREFIX_PATTERN =
   /^(?:Best|Thanks|Warmly|Cheers|Sincerely|Regards|Saludos),?/i;
 const HTML_TAG_PATTERN = /<\/?[a-z][\w:-]*(?:\s[^>]*)?>/i;
@@ -51,7 +54,7 @@ const HTML_TAG_GLOBAL_PATTERN = /<\/?[a-z][\w:-]*(?:\s[^>]*)?>/gi;
 const MIME_HEADER_LINE_PATTERN =
   /^(Content-Type|Content-Transfer-Encoding|Content-Disposition|MIME-Version|charset|boundary|name|filename):/i;
 const FORWARDED_HEADER_LINE_PATTERN =
-  /^(From|To|Recipients|Cc|Bcc|Reply-To|Sent|Date|Subject):/i;
+  /^\*?(From|To|Recipients|Cc|Bcc|Reply-To|Sent|Date|Subject):\s?\*?/i;
 const STRUCTURED_EMAIL_HEADER_PATTERN =
   /(?:^|\n)(From|To|Recipients|Cc|Bcc|Reply-To|Sent|Date|Subject|Body):/i;
 const FROM_HEADER_PATTERN = /(?:^|\n)From:\s*(.+?)(?:\n|$)/i;
@@ -172,6 +175,10 @@ export function sanitizePreviewText(value: string): string {
   const mimeAware = stripMimeScaffolding(decodeQuotedPrintable(value));
   const htmlAware = HTML_TAG_PATTERN.test(mimeAware)
     ? mimeAware
+        // Drop blocks whose text is never message content (CSS, scripts,
+        // the <head> title) before tags are removed.
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .replace(/<(style|script|head|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
         .replace(/<\s*br\s*\/?>/gi, "\n")
         .replace(
           /<\/(p|div|section|article|tr|table|blockquote|ul|ol)\s*>/gi,
@@ -406,22 +413,123 @@ function findForwardedHeaderBlockStart(value: string): number {
   return -1;
 }
 
-export function trimQuotedReplyContent(value: string): string {
-  const normalized = sanitizePreviewText(value);
+const QUOTED_TEXT_MAX_CHARS = 20_000;
+// Signature images that survive as text: Gmail signature image links,
+// "[image.png]"-style placeholders and logo/shield alt text on a line of
+// their own.
+const SIGNATURE_IMAGE_LINK_PATTERN =
+  /\[https?:\/\/ci\d\.googleusercontent\.com\/mail-sig\/[^\]\s]*\][ \t]*/gi;
+const SIGNATURE_IMAGE_LINE_PATTERN =
+  /^[ \t]*\[(?:[^\]\n]{1,80}\.(?:png|jpe?g|gif)|Image removed by sender\.?|[^\]\n]{0,60}\b(?:Shield|Logo|logo)\b[^\]\n]{0,40})\][ \t]*$/gm;
 
-  if (normalized.length === 0) {
-    return "";
+function stripSignatureImageJunk(value: string): string {
+  return value
+    .replace(SIGNATURE_IMAGE_LINK_PATTERN, "")
+    .replace(SIGNATURE_IMAGE_LINE_PATTERN, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n");
+}
+
+// Outlook's reply separator is a line of exactly 32 underscores. Longer or
+// shorter rules are signature dividers or newsletter layout, not quotes.
+const OUTLOOK_REPLY_SEPARATOR_PATTERN = /(?:\n|^)[ \t]*_{32}[ \t]*(?=\n|$)/;
+// Corporate safety banners that mail servers prepend to the mail they
+// receive. When one follows the sender's own text it marks where the quoted
+// mail starts; at the very top of a message it is simply removed.
+const SAFETY_BANNER_START_PATTERN =
+  /^(?:You don't often get email from\b.*Learn why this is important\s*$|\[External Email\]\s*$|CAUTION: This email originated from outside\b.*$|\*?External sender: This message was not sent through\b.*$)/i;
+const SAFETY_BANNER_CONTINUATION_PATTERN =
+  /^(?:\[External Email\]\s*$|If this message comes from an unexpected sender\b.*$|Use caution before clicking links or opening attachments\.?\s*$|Please send any concerns or suspicious messages to:.*$|It might be safe, but use caution before interacting with links,?\s*$|attachments, or requests\.\*?\s*$|Do not click links or open attachments unless\b.*$)/i;
+const WEEKDAY_OR_MONTH_PATTERN =
+  "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?";
+
+function stripLeadingSafetyBanners(value: string): string {
+  const lines = value.split("\n");
+  let index = 0;
+
+  while (index < lines.length && (lines[index] ?? "").trim().length === 0) {
+    index += 1;
+  }
+
+  if (!SAFETY_BANNER_START_PATTERN.test((lines[index] ?? "").trim())) {
+    return value;
+  }
+
+  index += 1;
+
+  while (
+    index < lines.length &&
+    SAFETY_BANNER_CONTINUATION_PATTERN.test((lines[index] ?? "").trim())
+  ) {
+    index += 1;
+  }
+
+  return lines.slice(index).join("\n");
+}
+
+function findSafetyBannerBoundary(value: string): number {
+  const lines = value.split("\n");
+  let offset = 0;
+  let sawContent = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    if (sawContent && SAFETY_BANNER_START_PATTERN.test(trimmed)) {
+      return offset;
+    }
+
+    if (trimmed.length > 0) {
+      sawContent = true;
+    }
+
+    offset += line.length + 1;
+  }
+
+  return -1;
+}
+
+export function trimQuotedReplyContent(value: string): string {
+  return splitQuotedReplyContent(value).reply;
+}
+
+/**
+ * Splits a message into the sender's own reply and the quoted mail that
+ * follows it. Only display uses this: stored bodies are never changed.
+ */
+export function splitQuotedReplyContent(value: string): {
+  readonly reply: string;
+  readonly quoted: string | null;
+} {
+  const normalized = stripLeadingSafetyBanners(sanitizePreviewText(value));
+
+  if (normalized.trim().length === 0) {
+    return { reply: "", quoted: null };
   }
 
   const boundaries = [
     /(?:\n|^)\s*On .+ wrote:\s*$/im,
     /(?:\n|^)\s*On .+? wrote:\s*(?=\n|>)/is,
-    /(?:\n|^)\s*El .+ escribi[oó]:\s*(?=\n|>)/is,
+    // Gmail wraps a long attribution onto a second line ("…Monitoring\nwrote:"),
+    // sometimes with nothing quoted after it.
+    new RegExp(
+      `(?:\\n|^)[ \\t]*On ${WEEKDAY_OR_MONTH_PATTERN}[^\\n]{0,200}\\d[^\\n]{0,200}\\n[^\\n]{0,120}?wrote:[ \\t]*(?=\\n|>|$)`,
+      "i",
+    ),
+    /(?:\n|^)\s*On .{0,300}? wrote:\s*$/is,
+    // Yahoo/AOL glue the attribution to the end of the sender's last line.
+    new RegExp(
+      `[ \\t\\u00a0]On ${WEEKDAY_OR_MONTH_PATTERN},? [^\\n]{0,40}\\d{4}[^\\n]{0,160}? wrote:[ \\t]*(?=\\n|$)`,
+      "i",
+    ),
+    /(?:\n|^)\s*El .+ escribi[oó]:\s*(?=\n|>|$)/is,
+    /(?:\n|^)\s*\*?From:\s?\*?\s*.+?\n\s*\*?(?:Date|Sent):\s?\*?\s.+/i,
     /(?:\n|^)\s*From:\s.+?(?:Date:|Sent:)\s.+/is,
     /(?:\n|^)\s*-{2,}\s*Original Message\s*-{2,}/im,
     /(?:\n|^)\s*Begin forwarded message:/im,
     /(?:\n|^)\s*Forwarded message:/im,
     /(?:\n|^)\s*>/m,
+    OUTLOOK_REPLY_SEPARATOR_PATTERN,
   ];
   let earliestBoundary = -1;
 
@@ -437,18 +545,78 @@ export function trimQuotedReplyContent(value: string): string {
     }
   }
 
-  const forwardedHeaderBoundary = findForwardedHeaderBlockStart(normalized);
-
-  if (
-    forwardedHeaderBoundary !== -1 &&
-    (earliestBoundary === -1 || forwardedHeaderBoundary < earliestBoundary)
-  ) {
-    earliestBoundary = forwardedHeaderBoundary;
+  for (const candidate of [
+    findForwardedHeaderBlockStart(normalized),
+    findSafetyBannerBoundary(normalized),
+  ]) {
+    if (
+      candidate !== -1 &&
+      (earliestBoundary === -1 || candidate < earliestBoundary)
+    ) {
+      earliestBoundary = candidate;
+    }
   }
 
-  return (
-    earliestBoundary === -1 ? normalized : normalized.slice(0, earliestBoundary)
+  if (earliestBoundary === -1) {
+    return { reply: stripSignatureImageJunk(normalized).trim(), quoted: null };
+  }
+
+  const quoted = normalized.slice(earliestBoundary).trim();
+
+  return {
+    reply: stripSignatureImageJunk(normalized.slice(0, earliestBoundary)).trim(),
+    quoted: quoted.length > 0 ? quoted : null,
+  };
+}
+
+/**
+ * The full original text to offer behind a "Show full message" control, or
+ * null when the shown body already contains everything worth reading.
+ * Anything the display rules hid (quoted mail, banners, signatures) stays
+ * reachable this way.
+ */
+export function resolveQuotedTextForDisplay(input: {
+  readonly rawBody: string | null | undefined;
+  readonly shownBody: string;
+}): string | null {
+  if (typeof input.rawBody !== "string" || input.rawBody.trim().length === 0) {
+    return null;
+  }
+
+  const full = stripInlineImagePlaceholders(
+    sanitizePreviewText(input.rawBody),
   ).trim();
+  const shown = input.shownBody.trim();
+
+  if (full.length === 0 || full.length <= shown.length + 20) {
+    return null;
+  }
+
+  return full.length > QUOTED_TEXT_MAX_CHARS
+    ? `${full.slice(0, QUOTED_TEXT_MAX_CHARS).trimEnd()}\n…`
+    : full;
+}
+
+const SUBJECT_BANNER_TAG_PATTERN = /\[\s*(?:EXTERNAL|EXT)\b[^\]]{0,60}\]\s*/gi;
+const STACKED_REPLY_PREFIX_PATTERN = /^(?:re\s*:\s*){2,}/i;
+
+/** Removes mail-server safety tags such as "[EXTERNAL: Suspicious Link]" from a subject. */
+export function stripSubjectBannerTags(subject: string): string {
+  const withoutTags = subject.replace(SUBJECT_BANNER_TAG_PATTERN, "");
+
+  if (withoutTags === subject) {
+    return subject;
+  }
+
+  return withoutTags.replace(STACKED_REPLY_PREFIX_PATTERN, "Re: ").trim();
+}
+
+/**
+ * One line of plain text for an inbox row: HTML removed, quoted mail
+ * trimmed, whitespace collapsed.
+ */
+export function toInboxRowSnippet(value: string): string {
+  return trimQuotedReplyContent(value).replace(/\s+/g, " ").trim();
 }
 
 function normalizeWhitespaceForComparison(value: string): {
@@ -588,6 +756,26 @@ function signatureLooksLikeClosing(
   });
 }
 
+// "Sent from my iPhone" closes a message only when the sender wrote above it
+// and little follows; some clients put it first, above the real text.
+function isClosingMobileClientFooter(
+  lines: readonly string[],
+  index: number,
+): boolean {
+  if (!MOBILE_CLIENT_FOOTER_PATTERN.test((lines[index] ?? "").trim())) {
+    return false;
+  }
+
+  const hasTextBefore = lines
+    .slice(0, index)
+    .some((line) => line.trim().length > 0);
+  const linesAfter = lines
+    .slice(index + 1)
+    .filter((line) => line.trim().length > 0).length;
+
+  return hasTextBefore && linesAfter <= 6;
+}
+
 export function stripSignature(body: string): string {
   const normalized = body.replace(/\r\n?/g, "\n").trim();
 
@@ -603,10 +791,13 @@ export function stripSignature(body: string): string {
     if (
       SIGNATURE_SEPARATOR_PATTERN.test(trimmed) ||
       SENT_WITH_SIGNATURE_PATTERN.test(trimmed) ||
+      isClosingMobileClientFooter(lines, index) ||
       /^(?:[-—]\s*)?The Adventure Scientists Team$/i.test(trimmed) ||
       /^Adventure Scientists$/i.test(trimmed)
     ) {
-      return lines.slice(0, index).join("\n").trim();
+      // Cut at the delimiter, then let the sign-off rules below tidy the
+      // closing ("Best,\nSam") that usually sits right above it.
+      return index === 0 ? "" : stripSignature(lines.slice(0, index).join("\n"));
     }
   }
 
@@ -622,7 +813,9 @@ export function stripSignature(body: string): string {
   }
 
   const inlineClosingMatch =
-    /([.!?])\s*(?:Best|Thanks|Warmly|Cheers|Sincerely|Regards|Saludos),?\s*(?:[A-ZÀ-Ý][A-Za-zÀ-ÿ'’.&-]*(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ'’.&-]*){0,4})?\s*$/iu.exec(
+    // Sign-off word in any case, but the name after it must be capitalised:
+    // "Thanks for accepting my application." is a sentence, not a closing.
+    /([.!?])\s*(?:BEST|[Bb]est|THANKS|[Tt]hanks|[Ww]armly|[Cc]heers|[Ss]incerely|[Rr]egards|[Ss]aludos),?\s*(?:[A-ZÀ-Ý][A-Za-zÀ-ÿ'’.&-]*(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ'’.&-]*){0,4})?\s*$/u.exec(
       normalized,
     );
 
@@ -634,7 +827,7 @@ export function stripSignature(body: string): string {
   }
 
   const trailingSignatureMatch =
-    /\n+\s*(?:Best|Thanks|Warmly|Cheers|Sincerely|Regards|Saludos),?\s*(?:[A-ZÀ-Ý][A-Za-zÀ-ÿ'’.&-]*(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ'’.&-]*){0,4})?\s*$/iu.exec(
+    /\n+\s*(?:BEST|[Bb]est|THANKS|[Tt]hanks|[Ww]armly|[Cc]heers|[Ss]incerely|[Rr]egards|[Ss]aludos),?\s*(?:[A-ZÀ-Ý][A-Za-zÀ-ÿ'’.&-]*(?:\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ'’.&-]*){0,4})?\s*$/u.exec(
       normalized,
     );
 
@@ -786,8 +979,10 @@ export function resolvePreferredMessagePreview(input: {
     }
   }
 
+  const subject = subjectFromExplicit ?? subjectFromPreview;
+
   return {
-    subject: subjectFromExplicit ?? subjectFromPreview,
+    subject: subject === null ? null : stripSubjectBannerTags(subject),
     body: stripSignature(body.length > 0 ? body : sanitizedFallback),
     directionPreview,
   };
