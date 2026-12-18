@@ -267,6 +267,8 @@ export function useComposerSubmit({
       fromHeader: state.selectedAlias,
       toHeader: recipientLabel,
       recipientLabel,
+      // Composer email always sends from a project alias (D-049: right side).
+      sideOfBubble: "right",
       ccHeader:
         resolvedCc.emails.length > 0 ? resolvedCc.emails.join(", ") : null,
       mailbox: state.selectedAlias,

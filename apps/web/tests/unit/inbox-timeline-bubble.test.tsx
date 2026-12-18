@@ -484,3 +484,42 @@ describe("MessageBubble read more", () => {
     expect(session.container.innerHTML).toContain("line-clamp-[10]");
   });
 });
+
+describe("MessageBubble hidden text", () => {
+  it("offers the full original message when quoted text was hidden", async () => {
+    const session = await mountBubble(
+      buildEntry({
+        body: "Thanks for accepting me!",
+        fullBody:
+          "Thanks for accepting me!\n________________________________\nFrom: Whitebark Pine Project\n\nYour Volunteer ID is 1234.",
+      }),
+      "inbound",
+    );
+
+    expect(session.container.textContent).not.toContain("Your Volunteer ID is 1234.");
+
+    const button = Array.from(session.container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent === "Show full message",
+    );
+    expect(button).toBeDefined();
+
+    await act(async () => {
+      button?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(session.container.textContent).toContain("Your Volunteer ID is 1234.");
+    expect(session.container.textContent).toContain("Hide full message");
+  });
+
+  it("shows no quoted-text control when nothing was hidden", () => {
+    const markup = renderToStaticMarkup(
+      createElement(MessageBubble, {
+        entry: buildEntry({ body: "Short reply.", fullBody: null }),
+        direction: "inbound",
+      }),
+    );
+
+    expect(markup).not.toContain("Show full message");
+  });
+});

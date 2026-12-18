@@ -1505,6 +1505,171 @@ describe("real inbox selectors", () => {
     }
   });
 
+  it("shows the Twilio SMS text in the inbox row instead of the placeholder", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    await seedInboxContact(runtime.context, {
+      contactId: "contact:twilio-row-preview",
+      salesforceContactId: null,
+      displayName: "Row Preview Volunteer",
+      primaryEmail: null,
+      primaryPhone: "+15550000009",
+    });
+    await runtime.context.client.exec(`
+      insert into sms_senders (
+        id, phone_e164, display_name, monthly_cap, is_active, created_at, updated_at
+      ) values (
+        'sender:twilio-row', '+15550000002', 'Adventure Scientists SMS', null, true,
+        '2026-05-03T12:00:00.000Z', '2026-05-03T12:00:00.000Z'
+      );
+    `);
+    await runtime.context.repositories.sourceEvidence.append({
+      id: "source:twilio-row-inbound",
+      provider: "twilio",
+      providerRecordType: "message",
+      providerRecordId: "SMrowpreview",
+      receivedAt: "2026-12-17T12:01:00.000Z",
+      occurredAt: "2026-12-17T12:01:00.000Z",
+      payloadRef: "twilio:webhooks/inbound:SMrowpreview",
+      idempotencyKey: "twilio:message:SMrowpreview",
+      checksum: "checksum:twilio-row-inbound",
+    });
+    await runtime.context.repositories.canonicalEvents.upsert({
+      id: "event:twilio-row-inbound",
+      contactId: "contact:twilio-row-preview",
+      eventType: "communication.sms.inbound",
+      channel: "sms",
+      occurredAt: "2026-12-17T12:01:00.000Z",
+      sourceEvidenceId: "source:twilio-row-inbound",
+      idempotencyKey: "twilio:message:SMrowpreview:communication.sms.inbound",
+      contentFingerprint: null,
+      provenance: {
+        primaryProvider: "twilio",
+        primarySourceEvidenceId: "source:twilio-row-inbound",
+        supportingSourceEvidenceIds: [],
+        winnerReason: "single_source",
+        sourceRecordType: "message",
+        sourceRecordId: "SMrowpreview",
+        messageKind: "one_to_one",
+        campaignRef: null,
+        threadRef: {
+          crossProviderCollapseKey: "+15550000009",
+          providerThreadId: "+15550000009",
+        },
+        direction: "inbound",
+        notes: null,
+      },
+      reviewState: "clear",
+    });
+    await runtime.context.repositories.smsMessages.insert({
+      id: "sms-message:twilio-row",
+      twilioMessageSid: "SMrowpreview",
+      direction: "inbound",
+      contactId: "contact:twilio-row-preview",
+      phoneE164: "+15550000009",
+      senderId: "sender:twilio-row",
+      broadcastRunId: null,
+      body: "Thank you",
+      segments: 1,
+      encoding: "GSM-7",
+      mediaUrls: null,
+      sendStatus: "received",
+      failedReason: null,
+      failedDetail: null,
+      sentAt: null,
+      receivedAt: new Date("2026-12-17T12:01:00.000Z"),
+      actorId: null,
+      createdAt: new Date("2026-12-17T12:01:00.000Z"),
+      updatedAt: new Date("2026-12-17T12:01:00.000Z"),
+    });
+    await seedInboxProjection(runtime.context, {
+      contactId: "contact:twilio-row-preview",
+      bucket: "New",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: "2026-12-17T12:01:00.000Z",
+      lastOutboundAt: null,
+      lastActivityAt: "2026-12-17T12:01:00.000Z",
+      snippet: "",
+      lastCanonicalEventId: "event:twilio-row-inbound",
+      lastEventType: "communication.sms.inbound",
+    });
+
+    const row = (await getInboxList()).items.find(
+      (item) => item.contactId === "contact:twilio-row-preview",
+    );
+
+    expect(row?.snippet).toBe("Thank you");
+  });
+
+  it("shows the inbox row preview as one line of plain text without HTML or quoted mail", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    await seedInboxContact(runtime.context, {
+      contactId: "contact:html-row-preview",
+      salesforceContactId: null,
+      displayName: "Html Row Volunteer",
+      primaryEmail: "html-row@example.org",
+      primaryPhone: null,
+    });
+    await seedInboxEmailEvent(runtime.context, {
+      id: "html-row-inbound",
+      contactId: "contact:html-row-preview",
+      occurredAt: "2026-12-11T16:23:00.000Z",
+      direction: "inbound",
+      subject: "Re: You're in, Robin",
+      snippet: "Ah, that's excellent.",
+      bodyTextPreview: [
+        "Ah, that's excellent. Thanks for accepting my application.",
+        "",
+        "________________________________",
+        "From: Whitebark Pine Project",
+        "Sent: Friday, December 11, 2026 8:24 AM",
+        "To: volunteer@example.com",
+        "Subject: You're in, Robin",
+        "",
+        "Your official Adventure Scientists Volunteer ID is 1234.",
+      ].join("\n"),
+    });
+    await seedInboxProjection(runtime.context, {
+      contactId: "contact:html-row-preview",
+      bucket: "New",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: "2026-12-11T16:23:00.000Z",
+      lastOutboundAt: null,
+      lastActivityAt: "2026-12-11T16:23:00.000Z",
+      snippet:
+        '<style>p {font-size: 14px;}</style><p><span style="font-size: 14px;">Ah, that is excellent.</span></p>',
+      lastCanonicalEventId: "event:html-row-inbound",
+      lastEventType: "communication.email.inbound",
+    });
+
+    const row = (await getInboxList()).items.find(
+      (item) => item.contactId === "contact:html-row-preview",
+    );
+
+    expect(row?.snippet).toBe(
+      "Ah, that's excellent. Thanks for accepting my application.",
+    );
+
+    const detail = await getInboxDetailTimeline("contact:html-row-preview");
+    const entry = detail?.timeline.find(
+      (item) => item.id.includes("html-row-inbound"),
+    );
+
+    expect(entry?.body).toBe(
+      "Ah, that's excellent. Thanks for accepting my application.",
+    );
+    expect(entry?.fullBody).toContain(
+      "Your official Adventure Scientists Volunteer ID is 1234.",
+    );
+  });
+
   it("renders third-party Gmail outbound body and sender identity instead of a generic event label", async () => {
     if (runtime === null) {
       throw new Error("Expected inbox test runtime");
@@ -5233,7 +5398,7 @@ describe("real inbox selectors", () => {
     ]);
   });
 
-  it("orders lifecycle events by UTC day asc + canonical ordinal asc within day", async () => {
+  it("orders rail lifecycle events by calendar day asc + canonical ordinal asc within day", async () => {
     if (runtime === null) {
       throw new Error("Expected inbox test runtime");
     }
@@ -5273,14 +5438,16 @@ describe("real inbox selectors", () => {
 
     const detail = await getInboxDetail("contact:sarah-martinez");
 
-    // Rail renders newest-first. Underlying sort is by Salesforce day with a
-    // canonical-ordinal tiebreak for same-UTC-day events, then reversed for
-    // display.
+    // Rail renders newest-first. Underlying sort is by calendar day (the
+    // Salesforce date for date-only milestones, the Mountain Time day for
+    // timed ones) with a canonical-ordinal tiebreak, then reversed for
+    // display. Sign-up at 2025-10-28T00:00Z is Oct 27, 6 PM MT: same day as
+    // the training milestones, and first in the journey.
     expect(detail?.contact.recentActivity.map((entry) => entry.label)).toEqual([
       "Submitted first data - Amazon Basin Research",
-      "Signed up - Amazon Basin Research",
       "Completed training - Amazon Basin Research",
       "Received training - Amazon Basin Research",
+      "Signed up - Amazon Basin Research",
     ]);
   });
 
@@ -5379,12 +5546,15 @@ describe("real inbox selectors", () => {
 
       const detail = await getInboxDetail(contactId);
 
+      // "Received training" only has a date (stored at 12:00Z). It opens its
+      // day but never precedes a same-day sign-up, so it sits right after
+      // the 16:46 sign-up.
       expect(detail?.timeline.map((entry) => entry.id)).toEqual([
-        `timeline:${contactId}-received-training`,
         `timeline:${contactId}-inbound-1559`,
         `timeline:${contactId}-outbound-1632`,
         `timeline:${contactId}-inbound-1645`,
         `timeline:${contactId}-signed-up`,
+        `timeline:${contactId}-received-training`,
         `timeline:${contactId}-automated-1655`,
       ]);
     }
@@ -5446,7 +5616,197 @@ describe("real inbox selectors", () => {
     ]);
   });
 
-  it("does not reorder lifecycle chips across an email gap or across UTC days", async () => {
+  it("places a date-only training completion after the same-day training reminder it answered", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    // Zach-like case (QA audit 2026-12-18, pattern 4): Salesforce only knows
+    // the completion DATE, stored at the 12:00Z placeholder. The reminder
+    // really went out at 10:00 MT, before he finished.
+    const contactId = "contact:date-only-reminder";
+    await seedInboxContact(runtime.context, {
+      contactId,
+      salesforceContactId: null,
+      displayName: "Date Only Reminder",
+      primaryEmail: "date-only-reminder@example.org",
+      primaryPhone: null,
+    });
+    await seedInboxAutoEmailEvent(runtime.context, {
+      id: "date-only-reminder-email",
+      contactId,
+      occurredAt: "2026-12-14T17:00:32.000Z",
+      subject: "Your Whitebark Pine Training Misses You!",
+      snippet: "Pick up where you left off.",
+    });
+    await seedInboxLifecycleEvent(runtime.context, {
+      id: "date-only-reminder-completed",
+      contactId,
+      occurredAt: "2026-12-14T12:00:00.000Z",
+      eventType: "lifecycle.completed_training",
+      summary: "Completed training",
+    });
+    await seedInboxProjection(runtime.context, {
+      contactId,
+      bucket: "Opened",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: null,
+      lastOutboundAt: "2026-12-14T17:00:32.000Z",
+      lastActivityAt: "2026-12-14T17:00:32.000Z",
+      snippet: "Completed training",
+      lastCanonicalEventId: "event:date-only-reminder-email",
+      lastEventType: "communication.email.outbound",
+    });
+
+    const detail = await getInboxDetail(contactId);
+
+    expect(detail?.timeline.map((entry) => entry.id)).toEqual([
+      "timeline:date-only-reminder-email",
+      "timeline:date-only-reminder-completed",
+    ]);
+  });
+
+  it("keeps a same-day sign-up before date-only training milestones and the email they triggered", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    // All on Oct 27 in Mountain Time. Sign-up has a real time (7:30 PM MT,
+    // already Oct 28 in UTC); the training milestones only have dates, one
+    // at each placeholder time used by capture (00:00Z and 12:00Z).
+    const contactId = "contact:date-only-signup";
+    await seedInboxContact(runtime.context, {
+      contactId,
+      salesforceContactId: null,
+      displayName: "Date Only Signup",
+      primaryEmail: "date-only-signup@example.org",
+      primaryPhone: null,
+    });
+    await seedInboxLifecycleEvent(runtime.context, {
+      id: "date-only-signup-completed",
+      contactId,
+      occurredAt: "2025-10-27T00:00:00.000Z",
+      eventType: "lifecycle.completed_training",
+      summary: "Completed training",
+    });
+    await seedInboxLifecycleEvent(runtime.context, {
+      id: "date-only-signup-received",
+      contactId,
+      occurredAt: "2025-10-27T12:00:00.000Z",
+      eventType: "lifecycle.received_training",
+      summary: "Received training",
+    });
+    await seedInboxLifecycleEvent(runtime.context, {
+      id: "date-only-signup-signed-up",
+      contactId,
+      occurredAt: "2025-10-28T01:30:00.000Z",
+      eventType: "lifecycle.signed_up",
+      summary: "Signed up",
+    });
+    await seedInboxAutoEmailEvent(runtime.context, {
+      id: "date-only-signup-training-email",
+      contactId,
+      occurredAt: "2025-10-28T01:31:00.000Z",
+      subject: "Application Received — Start Your Training Now!",
+      snippet: "Here is your training link.",
+    });
+    await seedInboxProjection(runtime.context, {
+      contactId,
+      bucket: "Opened",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: null,
+      lastOutboundAt: "2025-10-28T01:31:00.000Z",
+      lastActivityAt: "2025-10-28T01:31:00.000Z",
+      snippet: "Completed training",
+      lastCanonicalEventId: "event:date-only-signup-training-email",
+      lastEventType: "communication.email.outbound",
+    });
+
+    const detail = await getInboxDetail(contactId);
+
+    expect(detail?.timeline.map((entry) => entry.id)).toEqual([
+      "timeline:date-only-signup-signed-up",
+      "timeline:date-only-signup-received",
+      "timeline:date-only-signup-training-email",
+      "timeline:date-only-signup-completed",
+    ]);
+    expect(detail?.contact.recentActivity.map((entry) => entry.label)).toEqual([
+      "Completed training",
+      "Received training",
+      "Signed up",
+    ]);
+  });
+
+  it("labels date-only lifecycle milestones with their Salesforce date and no time", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T18:00:00.000Z"));
+
+    const contactId = "contact:date-only-label";
+    await seedInboxContact(runtime.context, {
+      contactId,
+      salesforceContactId: null,
+      displayName: "Date Only Label",
+      primaryEmail: "date-only-label@example.org",
+      primaryPhone: null,
+    });
+    await seedInboxLifecycleEvent(runtime.context, {
+      id: "date-only-label-noon",
+      contactId,
+      occurredAt: "2026-12-15T12:00:00.000Z",
+      eventType: "lifecycle.completed_training",
+      summary: "Completed training",
+    });
+    // 00:00Z is the previous evening in Mountain Time; the date must not
+    // slip back to Oct 26.
+    await seedInboxLifecycleEvent(runtime.context, {
+      id: "date-only-label-midnight",
+      contactId,
+      occurredAt: "2025-10-27T00:00:00.000Z",
+      eventType: "lifecycle.received_training",
+      summary: "Received training",
+    });
+    await seedInboxProjection(runtime.context, {
+      contactId,
+      bucket: "Opened",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: null,
+      lastOutboundAt: null,
+      lastActivityAt: "2026-12-15T12:00:00.000Z",
+      snippet: "Completed training",
+      lastCanonicalEventId: "event:date-only-label-noon",
+      lastEventType: "lifecycle.completed_training",
+    });
+
+    const detail = await getInboxDetail(contactId);
+
+    expect(
+      detail?.timeline.map((entry) => ({
+        id: entry.id,
+        occurredAtLabel: entry.occurredAtLabel,
+        isDateOnly: entry.isDateOnly,
+      })),
+    ).toEqual([
+      {
+        id: "timeline:date-only-label-midnight",
+        occurredAtLabel: "Oct 27, 2025",
+        isDateOnly: true,
+      },
+      {
+        id: "timeline:date-only-label-noon",
+        occurredAtLabel: "Dec 15",
+        isDateOnly: true,
+      },
+    ]);
+  });
+
+  it("keeps date-only lifecycle chips after a same-day sign-up and does not reorder across days", async () => {
     if (runtime === null) {
       throw new Error("Expected inbox test runtime");
     }
@@ -5496,10 +5856,11 @@ describe("real inbox selectors", () => {
 
     const emailGapDetail = await getInboxDetail(emailGapContactId);
 
+    // Date-only "Received training" follows the same-day sign-up.
     expect(emailGapDetail?.timeline.map((entry) => entry.id)).toEqual([
-      "timeline:lifecycle-email-gap-training",
       "timeline:lifecycle-email-gap-email",
       "timeline:lifecycle-email-gap-signed-up",
+      "timeline:lifecycle-email-gap-training",
     ]);
 
     const differentDayContactId = "contact:lifecycle-different-day";
@@ -5933,7 +6294,7 @@ describe("real inbox selectors", () => {
 
     expect(row).toMatchObject({
       latestSubject: "Outbound email sent",
-      snippet: "Hi Alice,\nThanks for jumping in to help with training.",
+      snippet: "Hi Alice, Thanks for jumping in to help with training.",
     });
     expect(latestEntry).toMatchObject({
       kind: "email-activity",
@@ -6047,7 +6408,7 @@ describe("real inbox selectors", () => {
 
     expect(row).toMatchObject({
       latestSubject: "Re: Glacier field training",
-      snippet: "Hi team,\nI can make the glacier training after all.",
+      snippet: "Hi team, I can make the glacier training after all.",
     });
     expect(latestEntry).toMatchObject({
       kind: "inbound-email",
@@ -6423,7 +6784,7 @@ describe("real inbox selectors", () => {
 
     expect(row).toMatchObject({
       latestSubject: "Re: Desert field plan",
-      snippet: "Hi Maria, thanks for jumping in.\nI'll follow up tomorrow.",
+      snippet: "Hi Maria, thanks for jumping in. I'll follow up tomorrow.",
     });
     expect(latestEntry).toMatchObject({
       kind: "email-activity",
@@ -7546,10 +7907,12 @@ describe("real inbox selectors", () => {
         .filter((entry) => entry.kind === "system-event")
         .map((entry) => entry.body) ?? [];
 
+    // Training milestones only carry a date, so they follow the same-day
+    // sign-up in journey order instead of their placeholder times.
     expect(lifecycleTimelineLabels).toEqual([
-      "Completed training for PNW Biodiversity",
       "Signed up for PNW Biodiversity",
       "Received training for PNW Biodiversity",
+      "Completed training for PNW Biodiversity",
     ]);
     expect(detail?.contact.recentActivity.map((entry) => entry.label)).toEqual([
       "Completed training - PNW Biodiversity",
@@ -8171,6 +8534,97 @@ describe("real inbox selectors", () => {
         externalUrl: null,
       },
     ]);
+  });
+
+  it("renders a pending composer reply on the right side with its body before capture reconciles it", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    // Regression: Aeryle Kuehn, 2026-12-17. A reply sent from the Whitebark
+    // Pine alias rendered on the LEFT with an EMPTY body while "sending" and
+    // until Gmail capture reconciled it. The pending row carries no From
+    // header, so the bubble-side resolver could not see the sending alias.
+    await seedOperatorUser(runtime);
+    await runtime.context.repositories.projectDimensions.upsert({
+      projectId: "project:whitebark",
+      projectName: "Whitebark Pine",
+      projectAlias: "Whitebark Pine",
+      source: "salesforce",
+      isActive: true,
+    });
+    await runtime.context.settings.aliases.create({
+      id: "alias:whitebark",
+      alias: "whitebark@adventurescientists.org",
+      signature: "",
+      projectId: "project:whitebark",
+      createdAt: new Date("2026-04-01T00:00:00.000Z"),
+      updatedAt: new Date("2026-04-01T00:00:00.000Z"),
+      createdBy: null,
+      updatedBy: null,
+    });
+    await seedInboxContact(runtime.context, {
+      contactId: "contact:pending-reply-side",
+      salesforceContactId: null,
+      displayName: "Pending Reply Side",
+      primaryEmail: "pending-reply-side@example.org",
+      primaryPhone: null,
+    });
+    const priorInbound = await seedInboxEmailEvent(runtime.context, {
+      id: "pending-reply-side-inbound-1",
+      contactId: "contact:pending-reply-side",
+      occurredAt: "2026-12-17T15:00:00.000Z",
+      direction: "inbound",
+      subject: "Seed collection question",
+      snippet: "Where do I mail the cones?",
+      fromHeader: "Pending Reply Side <pending-reply-side@example.org>",
+      toHeader: "whitebark@adventurescientists.org",
+      projectInboxAlias: "whitebark@adventurescientists.org",
+    });
+    await seedInboxProjection(runtime.context, {
+      contactId: "contact:pending-reply-side",
+      bucket: "Opened",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: "2026-12-17T15:00:00.000Z",
+      lastOutboundAt: null,
+      lastActivityAt: "2026-12-17T15:00:00.000Z",
+      snippet: "Where do I mail the cones?",
+      lastCanonicalEventId: priorInbound.canonicalEventId,
+      lastEventType: "communication.email.inbound",
+    });
+    await runtime.context.repositories.pendingOutbounds.insert({
+      id: "pending-reply-side-1",
+      fingerprint: "fp:pending-reply-side-1",
+      actorId: "user:operator",
+      canonicalContactId: "contact:pending-reply-side",
+      projectId: "project:whitebark",
+      fromAlias: "whitebark@adventurescientists.org",
+      toEmailNormalized: "pending-reply-side@example.org",
+      subject: "Re: Seed collection question",
+      bodyPlaintext:
+        "Hi Aeryle,\n\nThank you for letting us know, and I'm sorry about the blank page. Please mail the cones to the Bozeman office.\n\nBest,\nNico\nTracking Whitebark Pine Team",
+      bodyHtml: null,
+      bodySha256: "sha256:pending-reply-side-1",
+      attachmentMetadata: [],
+      gmailThreadId: "thread:contact:pending-reply-side",
+      inReplyToRfc822: "<inbound-1@mail.gmail.com>",
+      attemptedAt: "2026-12-17T15:30:00.000Z",
+    });
+
+    const detail = await getInboxDetail("contact:pending-reply-side");
+    const pendingEntry = detail?.timeline.find(
+      (entry) => entry.id === "pending-outbound:pending-reply-side-1",
+    );
+
+    expect(pendingEntry).toMatchObject({
+      kind: "outbound-email",
+      sendStatus: "pending",
+      sideOfBubble: "right",
+    });
+    expect(pendingEntry?.body).toContain(
+      "Please mail the cones to the Bozeman office.",
+    );
   });
 
   it("prefers canonical attachments over pending metadata after reconciliation", async () => {

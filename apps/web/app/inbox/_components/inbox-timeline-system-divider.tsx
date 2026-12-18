@@ -25,8 +25,23 @@ const EXACT_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat("en-US", {
   timeZoneName: "short",
 });
 
+// Date-only Salesforce milestones are stored at a placeholder UTC time; read
+// the date in UTC so it never shifts to the previous Mountain Time evening.
+const DATE_ONLY_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
 function formatExactTimestamp(timestamp: string): string {
   return EXACT_TIMESTAMP_FORMATTER.format(new Date(timestamp));
+}
+
+function formatEntryTitle(entry: InboxTimelineEntryViewModel): string {
+  return entry.isDateOnly === true
+    ? `${DATE_ONLY_FORMATTER.format(new Date(entry.occurredAt))} (date only, no time recorded)`
+    : formatExactTimestamp(entry.occurredAt);
 }
 
 function personalizeSystemBody(body: string, firstName: string): string {
@@ -151,8 +166,12 @@ export function SystemDivider({
             ·
           </span>
           <time
-            dateTime={entry.occurredAt}
-            title={formatExactTimestamp(entry.occurredAt)}
+            dateTime={
+              entry.isDateOnly === true
+                ? entry.occurredAt.slice(0, 10)
+                : entry.occurredAt
+            }
+            title={formatEntryTitle(entry)}
             className="cursor-help text-[11px] text-slate-400 tabular-nums"
           >
             {entry.occurredAtLabel}

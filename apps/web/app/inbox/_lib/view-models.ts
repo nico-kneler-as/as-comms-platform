@@ -243,9 +243,21 @@ export interface InboxTimelineEntryViewModel {
   readonly kind: InboxTimelineEntryKind;
   readonly occurredAt: string;
   readonly occurredAtLabel: string;
+  /**
+   * True for Salesforce lifecycle milestones that only carry a date (stored
+   * at a placeholder 00:00Z/12:00Z). `occurredAtLabel` is then the date, and
+   * the UI must not show a clock time for it.
+   */
+  readonly isDateOnly?: boolean;
   readonly actorLabel: string;
   readonly subject: string | null;
   readonly body: string;
+  /**
+   * The whole original email text when `body` hides quoted mail, banners or
+   * signature junk; null or absent when nothing was hidden. Display only:
+   * the bubble offers it behind a "Show full message" control.
+   */
+  readonly fullBody?: string | null;
   readonly channel: InboxChannel | null;
   readonly isUnread: boolean;
   readonly isPreview: boolean;

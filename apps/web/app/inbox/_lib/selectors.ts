@@ -22,7 +22,13 @@ import { ORG_TIMEZONE } from "@/app/_lib/org-timezone";
 import { AUTOMATED_EMAIL_TIMELINE_LABEL } from "@/src/lib/automated-email-send-presentation";
 
 import { INBOX_FILTERS } from "./filters";
-import { formatUtcRailEventDate } from "./format-date";
+import { formatRailEventDate, formatUtcRailEventDate } from "./format-date";
+import {
+  isDateOnlyLifecycleItem,
+  lifecycleMilestoneOrdinal,
+  orderTimelineItemsByDay,
+  timelineCalendarDay,
+} from "./timeline-day-order";
 import {
   extractEmailAddresses,
   normalizeEmailAddress,
@@ -30,11 +36,13 @@ import {
   type ParsedPreview,
   parseCommunicationPreview,
   resolvePreferredMessagePreview,
+  resolveQuotedTextForDisplay,
   sanitizePreviewText,
   stripDriveAttachmentBareFilenames,
   stripInlineImagePlaceholders,
   stripDuplicateOutboundEcho,
   stripSignature,
+  toInboxRowSnippet,
   trimQuotedReplyContent,
 } from "./message-formatting";
 import type {
@@ -1806,129 +1814,33 @@ function buildRecentActivity(
   return [...ascendingLifecycleItems].reverse().map((item) => ({
     id: item.id,
     label: lifecycleRailActivityLabel(item),
-    occurredAtLabel: formatUtcRailEventDate(item.occurredAt, referenceNowIso),
+    occurredAtLabel: formatLifecycleDateLabel(item, referenceNowIso),
     isMostRecent: item.id === mostRecentItemId,
   }));
 }
 
-function lifecycleMilestoneOrdinal(
-  milestone: Extract<TimelineItem, { family: "salesforce_event" }>["milestone"],
-): number {
-  switch (milestone) {
-    case "signed_up":
-      return 1;
-    case "received_training":
-      return 2;
-    case "completed_training":
-      return 3;
-    case "submitted_first_data":
-      return 4;
-    case "withdrew_from_project":
-      return 5;
-  }
-}
-
-function utcCalendarDate(occurredAt: string): string {
-  return occurredAt.slice(0, 10);
-}
-
-function compareOccurredAtThenIdAscending(
-  left: { readonly occurredAt: string; readonly id: string },
-  right: { readonly occurredAt: string; readonly id: string },
-): number {
-  const occurredAtDifference = left.occurredAt.localeCompare(right.occurredAt);
-
-  if (occurredAtDifference !== 0) {
-    return occurredAtDifference;
-  }
-
-  return left.id.localeCompare(right.id);
-}
-
-function reorderAdjacentLifecycleRuns<T>(input: {
-  readonly items: readonly T[];
-  readonly isLifecycle: (item: T) => boolean;
-  readonly getOccurredAt: (item: T) => string;
-  readonly getOrdinal: (item: T) => number | null;
-  readonly compareChronologically: (left: T, right: T) => number;
-}): readonly T[] {
-  const reorderedItems = [...input.items];
-  let runStart = 0;
-
-  while (runStart < reorderedItems.length) {
-    const firstItem = reorderedItems[runStart];
-
-    if (firstItem === undefined) {
-      break;
-    }
-
-    if (!input.isLifecycle(firstItem)) {
-      runStart += 1;
-      continue;
-    }
-
-    const runDate = utcCalendarDate(input.getOccurredAt(firstItem));
-    let runEnd = runStart + 1;
-
-    while (runEnd < reorderedItems.length) {
-      const nextItem = reorderedItems[runEnd];
-
-      if (nextItem === undefined) {
-        break;
-      }
-
-      if (
-        !input.isLifecycle(nextItem) ||
-        utcCalendarDate(input.getOccurredAt(nextItem)) !== runDate
-      ) {
-        break;
-      }
-
-      runEnd += 1;
-    }
-
-    if (runEnd - runStart > 1) {
-      const runItems = reorderedItems.slice(runStart, runEnd);
-      const knownLifecycleItems = runItems
-        .filter((item) => input.getOrdinal(item) !== null)
-        .sort((left, right) => {
-          const ordinalDifference =
-            (input.getOrdinal(left) ?? Number.MAX_SAFE_INTEGER) -
-            (input.getOrdinal(right) ?? Number.MAX_SAFE_INTEGER);
-
-          if (ordinalDifference !== 0) {
-            return ordinalDifference;
-          }
-
-          return input.compareChronologically(left, right);
-        });
-      const unknownLifecycleItems = runItems.filter(
-        (item) => input.getOrdinal(item) === null,
-      );
-
-      reorderedItems.splice(
-        runStart,
-        runItems.length,
-        ...knownLifecycleItems,
-        ...unknownLifecycleItems,
-      );
-    }
-
-    runStart = runEnd;
-  }
-
-  return reorderedItems;
+/**
+ * Date-only Salesforce milestones show their Salesforce date (never shifted
+ * into the previous Mountain Time evening); timed ones show their local day.
+ */
+function formatLifecycleDateLabel(
+  item: Extract<TimelineItem, { family: "salesforce_event" }>,
+  referenceNowIso: string,
+): string {
+  return isDateOnlyLifecycleItem(item)
+    ? formatUtcRailEventDate(item.occurredAt, referenceNowIso)
+    : formatRailEventDate(item.occurredAt, referenceNowIso);
 }
 
 function compareLifecycleActivityAscending(
   left: Extract<TimelineItem, { family: "salesforce_event" }>,
   right: Extract<TimelineItem, { family: "salesforce_event" }>,
 ): number {
-  const leftDate = utcCalendarDate(left.occurredAt);
-  const rightDate = utcCalendarDate(right.occurredAt);
+  const leftDay = timelineCalendarDay(left);
+  const rightDay = timelineCalendarDay(right);
 
-  if (leftDate !== rightDate) {
-    return leftDate.localeCompare(rightDate);
+  if (leftDay !== rightDay) {
+    return leftDay.localeCompare(rightDay);
   }
 
   const leftOrdinal = lifecycleMilestoneOrdinal(left.milestone);
@@ -1939,49 +1851,6 @@ function compareLifecycleActivityAscending(
   }
 
   return left.id.localeCompare(right.id);
-}
-
-function reorderLifecycleTimelineItems(
-  timelineItems: readonly TimelineItem[],
-): readonly TimelineItem[] {
-  return reorderAdjacentLifecycleRuns({
-    items: [...timelineItems].sort(compareOccurredAtThenIdAscending),
-    isLifecycle: (
-      item,
-    ): item is Extract<TimelineItem, { family: "salesforce_event" }> =>
-      item.family === "salesforce_event",
-    getOccurredAt: (item) => item.occurredAt,
-    getOrdinal: (item) =>
-      item.family === "salesforce_event"
-        ? lifecycleMilestoneOrdinal(item.milestone)
-        : null,
-    compareChronologically: compareOccurredAtThenIdAscending,
-  });
-}
-
-function isLifecycleTimelineEntry(
-  entry: InboxTimelineEntryViewModel,
-): entry is InboxTimelineEntryViewModel & { kind: "system-event" } {
-  return entry.kind === "system-event";
-}
-
-function compareTimelineEntriesChronologically(
-  left: InboxTimelineEntryViewModel,
-  right: InboxTimelineEntryViewModel,
-): number {
-  return compareOccurredAtThenIdAscending(left, right);
-}
-
-function reorderLifecycleTimelineEntryRuns(
-  entries: readonly InboxTimelineEntryViewModel[],
-): readonly InboxTimelineEntryViewModel[] {
-  return reorderAdjacentLifecycleRuns({
-    items: entries,
-    isLifecycle: isLifecycleTimelineEntry,
-    getOccurredAt: (entry) => entry.occurredAt,
-    getOrdinal: timelineLifecycleEntryOrdinal,
-    compareChronologically: compareTimelineEntriesChronologically,
-  });
 }
 
 function timelineChannel(item: TimelineItem): InboxChannel | null {
@@ -2822,11 +2691,13 @@ function buildTimelineEntry(input: {
     id: input.item.id,
     kind: finalKind,
     occurredAt: input.item.occurredAt,
-    occurredAtLabel:
-      input.item.family === "one_to_one_email" ||
-      input.item.family === "one_to_one_sms"
+    occurredAtLabel: isDateOnlyLifecycleItem(input.item)
+      ? formatUtcRailEventDate(input.item.occurredAt, input.referenceNowIso)
+      : input.item.family === "one_to_one_email" ||
+          input.item.family === "one_to_one_sms"
         ? formatBubbleTimestamp(input.item.occurredAt, input.referenceNowIso)
         : formatRelativeTimestamp(input.item.occurredAt, input.referenceNowIso),
+    ...(isDateOnlyLifecycleItem(input.item) ? { isDateOnly: true } : {}),
     actorLabel: timelineActorLabel(
       input.item,
       input.contactDisplayName,
@@ -2836,6 +2707,13 @@ function buildTimelineEntry(input: {
     ),
     subject,
     body: renderableEmailBody,
+    fullBody:
+      input.item.family === "one_to_one_email"
+        ? resolveQuotedTextForDisplay({
+            rawBody: input.item.bodyPreview,
+            shownBody: renderableEmailBody,
+          })
+        : null,
     channel: timelineChannel(input.item),
     isUnread,
     isPreview: isPreviewTimelineItem(input.item),
@@ -3743,10 +3621,20 @@ async function loadLatestSubjectByCanonicalEventId(
   const sourceEvidenceIds = uniqueStrings(
     canonicalEvents.map((event) => event.sourceEvidenceId),
   );
+  const twilioSmsSids = uniqueStrings(
+    canonicalEvents
+      .filter(
+        (event) =>
+          event.channel === "sms" &&
+          event.provenance.primaryProvider === "twilio",
+      )
+      .map((event) => event.provenance.sourceRecordId),
+  );
   const [
     gmailDetails,
     salesforceCommunicationDetails,
     simpleTextingMessageDetails,
+    twilioSmsMessages,
   ] = await Promise.all([
     runtime.repositories.gmailMessageDetails.listBySourceEvidenceIds(
       sourceEvidenceIds,
@@ -3757,7 +3645,17 @@ async function loadLatestSubjectByCanonicalEventId(
     runtime.repositories.simpleTextingMessageDetails.listBySourceEvidenceIds(
       sourceEvidenceIds,
     ),
+    Promise.all(
+      twilioSmsSids.map((sid) =>
+        runtime.repositories.smsMessages.findByTwilioSid(sid),
+      ),
+    ),
   ]);
+  const twilioSmsBodyBySid = new Map(
+    twilioSmsMessages
+      .filter((message) => message !== null)
+      .map((message) => [message.twilioMessageSid, message.body]),
+  );
   const canonicalEventById = new Map(
     canonicalEvents.map((event) => [event.id, event]),
   );
@@ -3809,6 +3707,10 @@ async function loadLatestSubjectByCanonicalEventId(
               ]
             : [
                 simpleTextingDetail?.messageTextPreview,
+                event.provenance.primaryProvider === "twilio" &&
+                event.provenance.sourceRecordId !== null
+                  ? twilioSmsBodyBySid.get(event.provenance.sourceRecordId)
+                  : null,
                 salesforceDetail?.snippet,
               ],
       });
@@ -4318,8 +4220,7 @@ async function readInboxDetailCacheData(
   const visibleTimelineItems = hasPostCutoverActivity
     ? filterItemsAtOrAfterPlatformFullCaptureCutover(activityTimelineItems)
     : activityTimelineItems;
-  const orderedTimelineItems =
-    reorderLifecycleTimelineItems(visibleTimelineItems);
+  const orderedTimelineItems = orderTimelineItemsByDay(visibleTimelineItems);
   const timelinePage = paginateTimelineItems({
     timelineItems: orderedTimelineItems,
     limit: input.timelineLimit,
@@ -4879,8 +4780,8 @@ function toListItemViewModel(
       preview.subject,
     ),
     snippet:
-      preview.body ||
-      sanitizePreviewText(row.inboxProjection.snippet) ||
+      toInboxRowSnippet(preview.body) ||
+      toInboxRowSnippet(row.inboxProjection.snippet) ||
       fallbackLatestSubject(row.inboxProjection.lastEventType),
     latestChannel: mapChannel(row.inboxProjection.lastEventType),
     projectLabel: primaryProject?.projectName ?? null,
@@ -5166,52 +5067,12 @@ function buildInboxDetailTimelineViewModel(input: {
   );
 
   return {
-    timeline: reorderLifecycleTimelineEntries(timeline),
+    // Items are already in display order (orderTimelineItemsByDay); entries
+    // map 1:1, so keep that order rather than re-sorting by the stored
+    // placeholder time of date-only milestones.
+    timeline,
     timelinePage: input.cachedData.timelinePage,
   };
-}
-
-function timelineLifecycleEntryOrdinal(
-  entry: InboxTimelineEntryViewModel,
-): number | null {
-  if (entry.kind !== "system-event") {
-    return null;
-  }
-
-  const normalized = entry.body.toLowerCase();
-
-  if (normalized.startsWith("signed up")) {
-    return 1;
-  }
-
-  if (normalized.startsWith("received training")) {
-    return 2;
-  }
-
-  if (normalized.startsWith("completed training")) {
-    return 3;
-  }
-
-  if (normalized.startsWith("submitted first data")) {
-    return 4;
-  }
-
-  return null;
-}
-
-function compareLifecycleTimelineEntries(
-  left: InboxTimelineEntryViewModel,
-  right: InboxTimelineEntryViewModel,
-): number {
-  return compareTimelineEntriesChronologically(left, right);
-}
-
-function reorderLifecycleTimelineEntries(
-  entries: readonly InboxTimelineEntryViewModel[],
-): readonly InboxTimelineEntryViewModel[] {
-  return reorderLifecycleTimelineEntryRuns(
-    [...entries].sort(compareLifecycleTimelineEntries),
-  );
 }
 
 function matchesServerFilter(
@@ -5363,7 +5224,7 @@ export async function getInboxUnifiedSearch(input: {
     const sanitizedSnippet =
       row.snippet === null
         ? null
-        : sanitizePreviewText(row.snippet) || row.snippet;
+        : toInboxRowSnippet(row.snippet) || null;
 
     return {
       contactId: row.contact.id,

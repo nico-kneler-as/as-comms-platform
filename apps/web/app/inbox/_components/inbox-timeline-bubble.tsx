@@ -114,6 +114,29 @@ function CollapsibleBody({
   );
 }
 
+function QuotedTextToggle({
+  isShowingFullBody,
+  onToggle,
+}: {
+  readonly isShowingFullBody: boolean;
+  readonly onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={isShowingFullBody}
+      className={cn(
+        "mt-2 text-left text-[11px] text-slate-500 hover:text-slate-800",
+        TRANSITION.fast,
+        TRANSITION.reduceMotion,
+      )}
+    >
+      {isShowingFullBody ? "Hide full message" : "Show full message"}
+    </button>
+  );
+}
+
 function MessageAttachments({
   attachments,
 }: {
@@ -469,14 +492,22 @@ export function MessageBubble({
   // `whitespace-pre-wrap`. PR #170 added a sanitized HTML render path for
   // legitimately rich-formatted emails. Keep both: HTML if present,
   // plaintext+autolink fallback otherwise.
+  const [isShowingFullBody, setIsShowingFullBody] = useState(false);
+  const fullBody =
+    typeof entry.fullBody === "string" && entry.fullBody.trim().length > 0
+      ? entry.fullBody.trim()
+      : null;
   const sanitizedHtmlBody = (() => {
     const candidateBody = bodyTextForEntry(entry);
-    return entry.channel === "email" && bodyContainsHtml(candidateBody)
+    return entry.channel === "email" &&
+      !(isShowingFullBody && fullBody !== null) &&
+      bodyContainsHtml(candidateBody)
       ? sanitizeTimelineHtmlBody(candidateBody)
       : null;
   })();
   const isOutbound = direction === "outbound";
-  const body = bodyTextForEntry(entry);
+  const body =
+    isShowingFullBody && fullBody !== null ? fullBody : bodyTextForEntry(entry);
   const shouldClamp = shouldClampBody(entry);
   const inboundAvatar = (
     <InboxAvatar
@@ -552,6 +583,15 @@ export function MessageBubble({
               {autolinkText(body)}
             </p>
           </CollapsibleBody>
+        ) : null}
+
+        {fullBody !== null ? (
+          <QuotedTextToggle
+            isShowingFullBody={isShowingFullBody}
+            onToggle={() => {
+              setIsShowingFullBody((current) => !current);
+            }}
+          />
         ) : null}
 
         <MessageAttachments attachments={entry.attachments} />
