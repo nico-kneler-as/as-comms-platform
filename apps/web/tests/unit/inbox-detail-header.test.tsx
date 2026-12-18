@@ -121,7 +121,7 @@ vi.mock("../../app/inbox/_components/inbox-timeline", () => ({
 
 import {
   InboxDetail,
-  sortTimelineEntries,
+  mergeOptimisticTimelineEntries,
 } from "../../app/inbox/_components/inbox-detail";
 
 const workerRequire = createRequire(
@@ -338,156 +338,106 @@ function findButtonByLabel(
   return button;
 }
 
-describe("sortTimelineEntries", () => {
-  it("keeps the incident timeline strictly chronological across fixed permutations", () => {
-    const incidentEntries = [
-      buildTimelineEntry({
-        id: "timeline:received-training",
-        kind: "system-event",
-        occurredAt: "2026-07-22T12:00:00.000Z",
-        body: "Received training for Helio Basin",
-        subject: null,
-        actorLabel: "System",
-        channel: null,
-      }),
-      buildTimelineEntry({
-        id: "timeline:inbound-1559",
-        kind: "inbound-email",
-        occurredAt: "2026-07-22T15:59:00.000Z",
-        subject: "Question before training",
-        body: "I have a question before training.",
-      }),
-      buildTimelineEntry({
-        id: "timeline:outbound-1632",
-        kind: "outbound-email",
-        occurredAt: "2026-07-22T16:32:00.000Z",
-        actorLabel: "You",
-        subject: "Re: Question before training",
-        body: "Here are the details.",
-      }),
-      buildTimelineEntry({
-        id: "timeline:inbound-1645",
-        kind: "inbound-email",
-        occurredAt: "2026-07-22T16:45:00.000Z",
-        subject: "Thanks",
-        body: "Thanks for the quick reply.",
-      }),
-      buildTimelineEntry({
-        id: "timeline:signed-up",
-        kind: "system-event",
-        occurredAt: "2026-07-22T16:46:23.000Z",
-        body: "Signed up for Helio Basin",
-        subject: null,
-        actorLabel: "System",
-        channel: null,
-      }),
-      buildTimelineEntry({
-        id: "timeline:auto-1655",
-        kind: "outbound-auto-email",
-        occurredAt: "2026-07-22T16:55:00.000Z",
-        actorLabel: "Salesforce Flow",
-        subject: "Automated follow-up",
-        body: "Automated follow-up",
-        channel: "email",
-        isPreview: true,
-      }),
-    ] as const;
-    const permutations = [
-      [0, 1, 2, 3, 4, 5],
-      [4, 2, 0, 5, 1, 3],
-      [5, 3, 1, 4, 2, 0],
-      [1, 4, 3, 0, 5, 2],
-    ] as const;
-    const expectedOrder = [
-      "timeline:received-training",
-      "timeline:inbound-1559",
-      "timeline:outbound-1632",
-      "timeline:inbound-1645",
-      "timeline:signed-up",
-      "timeline:auto-1655",
-    ];
-
-    for (const permutation of permutations) {
-      const sorted = sortTimelineEntries(
-        permutation.map((index) => incidentEntries[index]),
-      );
-
-      expect(sorted.map((entry) => entry.id)).toEqual(expectedOrder);
-    }
+describe("mergeOptimisticTimelineEntries", () => {
+  const signedUp = buildTimelineEntry({
+    id: "timeline:signed-up",
+    kind: "system-event",
+    occurredAt: "2026-07-22T06:00:00.000Z",
+    body: "Signed up for Helio Basin",
+    subject: null,
+    actorLabel: "System",
+    channel: null,
+  });
+  const reminder = buildTimelineEntry({
+    id: "timeline:training-reminder",
+    kind: "outbound-auto-email",
+    occurredAt: "2026-07-22T17:00:00.000Z",
+    actorLabel: "Salesforce Flow",
+    subject: "Training reminder",
+    body: "Training reminder",
+    channel: "email",
+    isPreview: true,
+  });
+  // Date-only milestone: stored at a placeholder time earlier in the day,
+  // but the server places it after the same-day training reminder.
+  const completedTraining = buildTimelineEntry({
+    id: "timeline:completed-training",
+    kind: "system-event",
+    occurredAt: "2026-07-22T06:00:00.000Z",
+    body: "Completed training for Helio Basin",
+    subject: null,
+    actorLabel: "System",
+    channel: null,
+  });
+  const inbound = buildTimelineEntry({
+    id: "timeline:inbound",
+    kind: "inbound-email",
+    occurredAt: "2026-07-23T15:59:00.000Z",
+    subject: "Question",
+    body: "I have a question.",
   });
 
-  it("reorders adjacent same-day lifecycle runs by journey order", () => {
-    const sorted = sortTimelineEntries([
-      buildTimelineEntry({
-        id: "timeline:training",
-        kind: "system-event",
-        occurredAt: "2026-07-22T12:00:00.000Z",
-        body: "Received training for Helio Basin",
-        subject: null,
-        actorLabel: "System",
-        channel: null,
-      }),
-      buildTimelineEntry({
-        id: "timeline:signed-up",
-        kind: "system-event",
-        occurredAt: "2026-07-22T12:00:00.000Z",
-        body: "Signed up for Helio Basin",
-        subject: null,
-        actorLabel: "System",
-        channel: null,
-      }),
-      buildTimelineEntry({
-        id: "timeline:completed-training",
-        kind: "system-event",
-        occurredAt: "2026-07-22T12:00:00.000Z",
-        body: "Completed training for Helio Basin",
-        subject: null,
-        actorLabel: "System",
-        channel: null,
-      }),
-    ]);
+  it("keeps the server's display order for date-only milestones", () => {
+    const serverOrder = [signedUp, reminder, completedTraining, inbound];
 
-    expect(sorted.map((entry) => entry.id)).toEqual([
+    expect(
+      mergeOptimisticTimelineEntries(serverOrder, []).map((entry) => entry.id),
+    ).toEqual([
       "timeline:signed-up",
-      "timeline:training",
+      "timeline:training-reminder",
       "timeline:completed-training",
+      "timeline:inbound",
     ]);
   });
 
-  it("does not reorder lifecycle chips across emails or across UTC days", () => {
-    const sorted = sortTimelineEntries([
-      buildTimelineEntry({
-        id: "timeline:day-one-training",
-        kind: "system-event",
-        occurredAt: "2026-07-21T12:00:00.000Z",
-        body: "Received training for Helio Basin",
-        subject: null,
-        actorLabel: "System",
-        channel: null,
-      }),
-      buildTimelineEntry({
-        id: "timeline:email-gap",
-        kind: "inbound-email",
-        occurredAt: "2026-07-22T15:59:00.000Z",
-        subject: "Checking timing",
-        body: "Checking timing.",
-      }),
-      buildTimelineEntry({
-        id: "timeline:day-two-signed-up",
-        kind: "system-event",
-        occurredAt: "2026-07-22T16:46:23.000Z",
-        body: "Signed up for Helio Basin",
-        subject: null,
-        actorLabel: "System",
-        channel: null,
-      }),
-    ]);
+  it("slots a just-sent reply in by time without re-sorting the rest", () => {
+    const reply = buildTimelineEntry({
+      id: "optimistic:reply",
+      kind: "outbound-email",
+      occurredAt: "2026-07-23T16:10:00.000Z",
+      actorLabel: "You",
+      subject: "Re: Question",
+      body: "Here you go.",
+    });
+    const earlierDraft = buildTimelineEntry({
+      id: "optimistic:same-day",
+      kind: "outbound-email",
+      occurredAt: "2026-07-22T18:00:00.000Z",
+      actorLabel: "You",
+      subject: "Welcome",
+      body: "Welcome.",
+    });
 
-    expect(sorted.map((entry) => entry.id)).toEqual([
-      "timeline:day-one-training",
-      "timeline:email-gap",
-      "timeline:day-two-signed-up",
+    expect(
+      mergeOptimisticTimelineEntries(
+        [signedUp, reminder, completedTraining, inbound],
+        [reply, earlierDraft],
+      ).map((entry) => entry.id),
+    ).toEqual([
+      "timeline:signed-up",
+      "timeline:training-reminder",
+      "timeline:completed-training",
+      "optimistic:same-day",
+      "timeline:inbound",
+      "optimistic:reply",
     ]);
+  });
+
+  it("puts a just-sent reply after a server entry at the same moment", () => {
+    const reply = buildTimelineEntry({
+      id: "optimistic:tie",
+      kind: "outbound-email",
+      occurredAt: "2026-07-23T15:59:00.000Z",
+      actorLabel: "You",
+      subject: "Re: Question",
+      body: "Same minute.",
+    });
+
+    expect(
+      mergeOptimisticTimelineEntries([inbound], [reply]).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(["timeline:inbound", "optimistic:tie"]);
   });
 });
 

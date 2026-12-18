@@ -165,137 +165,41 @@ function buildTimelineReplyContext(input: {
   };
 }
 
-function compareTimelineChronologically(
-  left: Pick<InboxTimelineEntryViewModel, "occurredAt" | "id">,
-  right: Pick<InboxTimelineEntryViewModel, "occurredAt" | "id">,
-): number {
-  const occurredAtDifference = left.occurredAt.localeCompare(right.occurredAt);
-
-  if (occurredAtDifference !== 0) {
-    return occurredAtDifference;
+/**
+ * The server sends the timeline in display order (oldest first), with
+ * date-only lifecycle milestones already placed by
+ * `orderTimelineItemsByDay`. Keep that order; only slot the optimistic
+ * (just-sent) entries in by time, after any server entry at the same moment.
+ */
+export function mergeOptimisticTimelineEntries(
+  serverEntries: readonly InboxTimelineEntryViewModel[],
+  optimisticEntries: readonly InboxTimelineEntryViewModel[],
+): readonly InboxTimelineEntryViewModel[] {
+  if (optimisticEntries.length === 0) {
+    return serverEntries;
   }
 
-  return left.id.localeCompare(right.id);
-}
-
-function isTimelineLifecycleEntry(
-  entry: InboxTimelineEntryViewModel,
-): entry is InboxTimelineEntryViewModel & { kind: "system-event" } {
-  return entry.kind === "system-event";
-}
-
-function reorderAdjacentLifecycleTimelineRuns(
-  entries: readonly InboxTimelineEntryViewModel[],
-): readonly InboxTimelineEntryViewModel[] {
-  const reorderedEntries = [...entries];
-  let runStart = 0;
-
-  while (runStart < reorderedEntries.length) {
-    const firstEntry = reorderedEntries[runStart];
-
-    if (firstEntry === undefined) {
-      break;
-    }
-
-    if (!isTimelineLifecycleEntry(firstEntry)) {
-      runStart += 1;
-      continue;
-    }
-
-    const runDate = firstEntry.occurredAt.slice(0, 10);
-    let runEnd = runStart + 1;
-
-    while (runEnd < reorderedEntries.length) {
-      const nextEntry = reorderedEntries[runEnd];
-
-      if (nextEntry === undefined) {
-        break;
-      }
-
-      if (
-        !isTimelineLifecycleEntry(nextEntry) ||
-        nextEntry.occurredAt.slice(0, 10) !== runDate
-      ) {
-        break;
-      }
-
-      runEnd += 1;
-    }
-
-    if (runEnd - runStart > 1) {
-      const runEntries = reorderedEntries.slice(runStart, runEnd);
-      const knownLifecycleEntries = runEntries
-        .filter((entry) => timelineLifecycleOrdinal(entry) !== null)
-        .sort((left, right) => {
-          const ordinalDifference =
-            (timelineLifecycleOrdinal(left) ?? Number.MAX_SAFE_INTEGER) -
-            (timelineLifecycleOrdinal(right) ?? Number.MAX_SAFE_INTEGER);
-
-          if (ordinalDifference !== 0) {
-            return ordinalDifference;
-          }
-
-          return compareTimelineChronologically(left, right);
-        });
-      const unknownLifecycleEntries = runEntries.filter(
-        (entry) => timelineLifecycleOrdinal(entry) === null,
-      );
-
-      reorderedEntries.splice(
-        runStart,
-        runEntries.length,
-        ...knownLifecycleEntries,
-        ...unknownLifecycleEntries,
-      );
-    }
-
-    runStart = runEnd;
-  }
-
-  return reorderedEntries;
-}
-
-export function sortTimelineEntries(
-  entries: readonly InboxTimelineEntryViewModel[],
-): readonly InboxTimelineEntryViewModel[] {
-  return reorderAdjacentLifecycleTimelineRuns(
-    [...entries].sort(compareTimelineEntries),
+  const merged = [...serverEntries];
+  const sortedOptimistic = [...optimisticEntries].sort((left, right) =>
+    left.occurredAt === right.occurredAt
+      ? left.id.localeCompare(right.id)
+      : left.occurredAt.localeCompare(right.occurredAt),
   );
-}
 
-function timelineLifecycleOrdinal(
-  entry: InboxTimelineEntryViewModel,
-): number | null {
-  if (entry.kind !== "system-event") {
-    return null;
+  for (const entry of sortedOptimistic) {
+    let insertAt = merged.length;
+
+    while (
+      insertAt > 0 &&
+      (merged[insertAt - 1]?.occurredAt ?? "") > entry.occurredAt
+    ) {
+      insertAt -= 1;
+    }
+
+    merged.splice(insertAt, 0, entry);
   }
 
-  const normalized = entry.body.toLowerCase();
-
-  if (normalized.startsWith("signed up")) {
-    return 1;
-  }
-
-  if (normalized.startsWith("received training")) {
-    return 2;
-  }
-
-  if (normalized.startsWith("completed training")) {
-    return 3;
-  }
-
-  if (normalized.startsWith("submitted first data")) {
-    return 4;
-  }
-
-  return null;
-}
-
-function compareTimelineEntries(
-  left: InboxTimelineEntryViewModel,
-  right: InboxTimelineEntryViewModel,
-): number {
-  return compareTimelineChronologically(left, right);
+  return merged;
 }
 
 function realEntryMatchesOptimistic(
@@ -761,7 +665,10 @@ export function InboxDetailTimelinePanel({
 
   const mergedTimelineEntries = useMemo(
     () =>
-      sortTimelineEntries([...timelineEntries, ...activeOptimisticOutbounds]),
+      mergeOptimisticTimelineEntries(
+        timelineEntries,
+        activeOptimisticOutbounds,
+      ),
     [activeOptimisticOutbounds, timelineEntries],
   );
 
