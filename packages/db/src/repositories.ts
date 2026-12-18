@@ -5010,6 +5010,57 @@ function createStage1RepositoriesInternal(
       },
     },
 
+    broadcastTimelineLinks: {
+      async listByProviderMessageIds(providerMessageIds) {
+        const ids = [
+          ...new Set(providerMessageIds.map((id) => id.trim()).filter(Boolean)),
+        ];
+
+        if (ids.length === 0) {
+          return [];
+        }
+
+        const rows = await db
+          .select({
+            providerMessageId: audienceSnapshots.providerMessageId,
+            campaignRunId: audienceSnapshots.campaignRunId,
+            subjectVariant: audienceSnapshots.subjectVariant,
+            frozenFirstName: audienceSnapshots.frozenFirstName,
+            frozenProjectName: audienceSnapshots.frozenProjectName,
+            frozenAliasEmail: audienceSnapshots.frozenAliasEmail,
+            runName: campaignRuns.name,
+            subjectTemplate: campaignRuns.subjectTemplate,
+            subjectTemplateB: campaignRuns.subjectTemplateB,
+          })
+          .from(audienceSnapshots)
+          .innerJoin(
+            campaignRuns,
+            eq(campaignRuns.id, audienceSnapshots.campaignRunId),
+          )
+          .where(inArray(audienceSnapshots.providerMessageId, ids));
+
+        return rows.flatMap((row) =>
+          row.providerMessageId === null
+            ? []
+            : [
+                {
+                  providerMessageId: row.providerMessageId,
+                  campaignRunId: row.campaignRunId,
+                  runName: row.runName,
+                  // Same rule as the send path: variant B falls back to A.
+                  subjectTemplate:
+                    row.subjectVariant === "b"
+                      ? (row.subjectTemplateB ?? row.subjectTemplate)
+                      : row.subjectTemplate,
+                  frozenFirstName: row.frozenFirstName,
+                  frozenProjectName: row.frozenProjectName,
+                  frozenAliasEmail: row.frozenAliasEmail,
+                },
+              ],
+        );
+      },
+    },
+
     manualNoteDetails: {
       async listBySourceEvidenceIds(sourceEvidenceIds) {
         if (sourceEvidenceIds.length === 0) {
