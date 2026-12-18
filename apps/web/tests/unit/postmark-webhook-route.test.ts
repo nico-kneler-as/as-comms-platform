@@ -5,11 +5,13 @@ import path from "node:path";
 import {
   broadcastLinkClicks,
   broadcastOpens,
+  campaignRuns,
   createStage5RepositoryBundle,
   newsletterSubscribers,
   postmarkWebhookDeadLetter,
   salesforceSubscriptionOutbox,
 } from "@as-comms/db";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { POST } from "../../app/api/webhooks/postmark/route";
@@ -1074,6 +1076,66 @@ describe("Postmark webhook route handler", () => {
         eventKind: "project_opt_out",
       }),
     ]));
+  });
+
+  it("records only the first unsubscribe when Postmark repeats it for an older broadcast", async () => {
+    if (runtime === null) {
+      throw new Error("Runtime not initialized.");
+    }
+    const campaigns = requireCampaigns();
+    const { run } = await seedRunAndSnapshot(runtime, campaigns, {
+      runKind: "project",
+    });
+
+    // A newer broadcast already got the person's unsubscribe 5 minutes
+    // before Postmark's repeat for this older one.
+    const [runRow] = await runtime.context.db
+      .select()
+      .from(campaignRuns)
+      .where(eq(campaignRuns.id, run.id));
+    if (runRow === undefined) throw new Error("Expected the seeded run.");
+    await runtime.context.db
+      .insert(campaignRuns)
+      .values({ ...runRow, id: "run-newer" });
+    await campaigns.audienceSnapshots.bulkInsert("run-newer", [
+      {
+        id: "snapshot-newer",
+        contactId: "contact-postmark",
+        newsletterSubscriberId: null,
+        frozenEmail: "JOHN@example.com",
+        frozenFirstName: "John",
+        frozenProjectName: "Postmark Test Project",
+        frozenProjectId: "project-postmark",
+        frozenAliasEmail: "postmark-test@adventurescientists.org",
+        unsubscribeToken: "token-newer",
+        deliveryStatus: "sent",
+        providerMessageId: "newer-message-id",
+      },
+    ]);
+    await campaigns.audienceSnapshots.updateDeliveryEvent("snapshot-newer", {
+      status: "unsubscribed",
+      at: new Date("2020-02-01T10:48:34.000Z"),
+    });
+
+    const response = await POST(
+      signRequest(loadFixture("subscription-change.json")),
+    );
+    expect(response.status).toBe(200);
+
+    const snapshots = await campaigns.audienceSnapshots.listForRun(run.id);
+    const older = snapshots.find((row) => row.id === "snapshot-postmark");
+    expect(older?.deliveryStatus).toBe("sent");
+    expect(older?.unsubscribedAt).toBeNull();
+
+    // No second "Unsubscribed" on the timeline, but the opt-out still holds.
+    const timeline =
+      await runtime.context.repositories.timelineProjection.listByContactId(
+        "contact-postmark",
+      );
+    expect(timeline).toHaveLength(0);
+    const consentRows =
+      await campaigns.contactConsent.listForContact("contact-postmark");
+    expect(consentRows).toHaveLength(1);
   });
 
   it("records a newsletter-kind unsubscribe with scope='newsletter'", async () => {

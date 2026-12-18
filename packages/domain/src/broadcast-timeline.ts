@@ -165,8 +165,9 @@ function keepEarliest(current: string | null, candidate: string): string {
  * items have no run id and pass through untouched.
  */
 export function attachBroadcastActivitySummaries(
-  items: readonly TimelineItem[],
+  allItems: readonly TimelineItem[],
 ): readonly TimelineItem[] {
+  const items = dropRepeatUnsubscribes(allItems);
   const summaryByKey = new Map<string, CampaignEmailActivitySummary>();
   const keyFor = (item: TimelineItem): string | null =>
     item.family === "campaign_email" && typeof item.campaignRunId === "string"
@@ -205,4 +206,62 @@ export function attachBroadcastActivitySummaries(
       ? item
       : { ...item, activitySummary: summary };
   });
+}
+
+/** How far apart Postmark's repeated SubscriptionChange events can arrive. */
+const REPEAT_UNSUBSCRIBE_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * One unsubscribe makes Postmark send a SubscriptionChange for each earlier
+ * message too (newest first, minutes apart), so older sends looked
+ * unsubscribed. Keep the contact's first unsubscribe and drop the ones for
+ * other runs that follow it within 48 hours. New repeats are no longer
+ * recorded (the Postmark webhook skips them); this covers the stored ones.
+ */
+export function dropRepeatUnsubscribes(
+  items: readonly TimelineItem[],
+): readonly TimelineItem[] {
+  const unsubscribes = items
+    .filter(
+      (item) =>
+        item.family === "campaign_email" &&
+        item.activityType === "unsubscribed" &&
+        typeof item.campaignRunId === "string",
+    )
+    .sort((left, right) =>
+      left.occurredAt < right.occurredAt
+        ? -1
+        : left.occurredAt > right.occurredAt
+          ? 1
+          : 0,
+    );
+
+  if (unsubscribes.length < 2) {
+    return items;
+  }
+
+  const dropped = new Set<TimelineItem>();
+  const keptByContact = new Map<string, TimelineItem>();
+
+  for (const item of unsubscribes) {
+    if (item.family !== "campaign_email") {
+      continue;
+    }
+    const kept = keptByContact.get(item.contactId);
+    const isRepeat =
+      kept?.family === "campaign_email" &&
+      kept.campaignRunId !== item.campaignRunId &&
+      Date.parse(item.occurredAt) - Date.parse(kept.occurredAt) <=
+        REPEAT_UNSUBSCRIBE_WINDOW_MS;
+
+    if (isRepeat) {
+      dropped.add(item);
+    } else {
+      keptByContact.set(item.contactId, item);
+    }
+  }
+
+  return dropped.size === 0
+    ? items
+    : items.filter((item) => !dropped.has(item));
 }

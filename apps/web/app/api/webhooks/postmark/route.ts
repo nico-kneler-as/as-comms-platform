@@ -208,6 +208,36 @@ function isRecipientUnsubscribe(event: PostmarkWebhookEvent): boolean {
   );
 }
 
+/** How far apart Postmark's repeated SubscriptionChange events can arrive. */
+const REPEAT_UNSUBSCRIBE_WINDOW_MS = 48 * 60 * 60 * 1000;
+
+async function isRepeatUnsubscribe(
+  runtime: WebRuntime,
+  snapshot: { readonly id: string; readonly frozenEmail: string },
+  occurredAt: string,
+): Promise<boolean> {
+  const at = new Date(occurredAt).getTime();
+  const earlier =
+    await runtime.campaigns.audienceSnapshots.findOtherUnsubscribedForEmail({
+      email: snapshot.frozenEmail,
+      excludeId: snapshot.id,
+      from: new Date(at - REPEAT_UNSUBSCRIBE_WINDOW_MS),
+      to: new Date(at + REPEAT_UNSUBSCRIBE_WINDOW_MS),
+    });
+
+  if (earlier !== null) {
+    console.info(
+      JSON.stringify({
+        event: "postmark.webhook.repeat_unsubscribe",
+        snapshotId: snapshot.id,
+        firstSnapshotId: earlier.id,
+      }),
+    );
+  }
+
+  return earlier !== null;
+}
+
 function readCampaignRunIdFromMetadata(event: PostmarkWebhookEvent): string | null {
   const campaignRunId = event.Metadata.campaignRunId;
   return typeof campaignRunId === "string" && campaignRunId.trim().length > 0
@@ -654,13 +684,21 @@ async function processEvent(
       run.finalizedAt === null ||
       new Date(occurredAt).getTime() <= new Date(run.finalizedAt).getTime();
 
+    // Postmark sends one SubscriptionChange per earlier message when a
+    // recipient unsubscribes once (newest message first, minutes apart). Only
+    // the first marks a send and shows on the timeline; the repeats still
+    // record the opt-out below, which is idempotent.
+    const repeatUnsubscribe =
+      isRecipientUnsubscribe(event) &&
+      (await isRepeatUnsubscribe(runtime, snapshot, occurredAt));
+
     const activity: "open" | "click" | undefined =
       event.RecordType === "Open"
         ? "open"
         : event.RecordType === "Click"
           ? "click"
           : undefined;
-    if (shouldUpdateAggregateMetrics) {
+    if (shouldUpdateAggregateMetrics && !repeatUnsubscribe) {
       await runtime.campaigns.audienceSnapshots.updateDeliveryEvent(
         snapshot.id,
         activity === undefined
@@ -751,7 +789,7 @@ async function processEvent(
       }
     }
 
-    if (snapshot.contactId !== null) {
+    if (snapshot.contactId !== null && !repeatUnsubscribe) {
       const eventWrite = await persistence.persistCanonicalEvent(
         buildCanonicalEvent({
           event,
