@@ -537,6 +537,18 @@ These entries were recorded on `2026-04-05` from the current repo canon and the 
 - Impact: the audience step shows how many people are left out and, for project senders, a checkbox to include them; Review shows the final count. The rule lives in `resolveScope`, so freeze and the send-time re-check agree with the preview. An active volunteer who left only the newsletter is also left out of a project CSV unless the sender includes them.
 - Related refs: [decision-core.md](./decision-core.md) `D-066`, `D-051`; PRD #734, PRD #768; [../../packages/domain/src/exclusion-filter.ts](../../packages/domain/src/exclusion-filter.ts).
 
+### 2026-12-18 - Staff are team members, not volunteers, in identity, queue and timeline (D-067)
+
+- Status: `locked`; amends D-041 for staff mail in a volunteer's thread; complements D-049.
+- Decision:
+  1. **Who is staff.** Any address on the `@adventurescientists.org` domain is staff, including people who have left. Project inbox aliases (`project_aliases.alias`) and the monitored mailbox stay "the project speaking", as D-049 says. A staff member's personal address outside the domain (for example a Gmail account) is an ordinary contact, and that person can also be a volunteer.
+  2. **Identity.** A staff address is never used as evidence to decide which volunteer a message belongs to, and staff contacts do not open identity-review cases.
+  3. **Internal mail.** Mail from staff to the monitored mailbox or a project alias with no volunteer on it still reaches the Inbox (D-041), but the row and its bubbles are marked as internal.
+  4. **Staff mail in a volunteer's thread.** When staff write from their own address in a thread that includes a volunteer, the message shows on the volunteer's timeline on the left (D-049), marked with the staff member's name as AS team. It counts as attention for the volunteer's row: the row goes back to `New`. It is not a reply: it does not advance `lastOutboundAt` and does not count as answered or Sent (consistent with D-063). It does not create a separate row for the staff member.
+- Why: the 2026-12-18 timeline audit found 296 messages from staff personal AS addresses on 76 contacts, all classified inbound, left-aligned and indistinguishable from volunteer mail. It also found 742 identity-review notices on 241 contacts, of which 290 sit on 24 staff contacts; Chrissy Very alone had 14 open cases matching Lila Sadler and her own personal address. Operators collaborate with other staff on volunteer threads: Sam needs to know when Lila or Ricky wrote to a volunteer. A staff reply can also hand work back ("Nico needs to help you"), so it cannot close the conversation.
+- Impact: Gmail classification, identity resolution and projection change, plus a new marker in the timeline and the queue row. Implementation is not yet planned. Open points for that plan: how to decide "a volunteer's thread" when several volunteers are on it, and what to do with identity cases already open on staff contacts (close them, do not delete). The 2026-12-18 notice-grouping fix (PR #795) stays in place for non-staff contacts.
+- Related refs: [decision-core.md](./decision-core.md) `D-067`, `D-041`, `D-048`, `D-049`, `D-063`; [../../packages/integrations/src/providers/gmail-record-builder.ts](../../packages/integrations/src/providers/gmail-record-builder.ts); [../../packages/domain/src/normalization.ts](../../packages/domain/src/normalization.ts).
+
 ### 2026-11-06 - Broadcast audiences filter by state of residence (D-065)
 
 - Status: `locked`
