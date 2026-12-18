@@ -8,6 +8,8 @@ export * from "./ai-tell-normalization.js";
 export * from "./broadcast-activity-classifier.js";
 export * from "./broadcast-email-render.js";
 export * from "./broadcast-web-version-render.js";
+export * from "./broadcast-sent-copy.js";
+export * from "./broadcast-timeline.js";
 export * from "./canonical-event-audience.js";
 export * from "./campaign-run-projection.js";
 export * from "./campaign-resend.js";

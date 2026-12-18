@@ -306,6 +306,11 @@ export interface InboxTimelineEntryViewModel {
     readonly externalUrl: string | null;
   }[];
   readonly campaignActivity: readonly InboxTimelineCampaignActivityViewModel[];
+  /**
+   * Houston broadcasts only: where "View email" loads the email this contact
+   * was sent. Absent for Mailchimp-era broadcasts (their body is inline).
+   */
+  readonly broadcastEmailUrl?: string;
   readonly noteId?: string | null;
   readonly authorId?: string | null;
 }

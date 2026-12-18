@@ -58,7 +58,20 @@ export async function loadBroadcastTimelineLinks(
   }
 
   const links = await repository.listByProviderMessageIds(messageIds);
-  return new Map(links.map((link) => [link.providerMessageId, link]));
+  const linkByMessageId = new Map<string, BroadcastTimelineLinkRecord>();
+
+  // A MessageID should belong to one snapshot. If it ever matches several,
+  // pick the lowest run id so the choice is stable (the link report counts
+  // these as "ambiguous" with the same rule).
+  for (const link of [...links].sort((left, right) =>
+    left.campaignRunId.localeCompare(right.campaignRunId),
+  )) {
+    if (!linkByMessageId.has(link.providerMessageId)) {
+      linkByMessageId.set(link.providerMessageId, link);
+    }
+  }
+
+  return linkByMessageId;
 }
 
 export function findBroadcastTimelineLink(

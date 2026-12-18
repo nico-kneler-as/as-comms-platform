@@ -476,6 +476,14 @@ export interface Stage5RepositoryBundle {
       messageId: string,
     ): Promise<AudienceSnapshotRecord | null>;
     /**
+     * The snapshot row one contact got in one run (the "as sent" copy the
+     * contact timeline opens). Null when the contact was not in the run.
+     */
+    findForRunAndContact?(
+      runId: string,
+      contactId: string,
+    ): Promise<AudienceSnapshotRecord | null>;
+    /**
      * Links a Postmark MessageID to a snapshot the send marked failed without
      * one (the batch outcome was unknown). Only a `failed` row of the given run
      * with no provider_message_id is linked; anything else returns null and is
@@ -9069,6 +9077,22 @@ export function createStage5RepositoryBundle(
           .select()
           .from(audienceSnapshots)
           .where(eq(audienceSnapshots.providerMessageId, messageId))
+          .limit(1);
+
+        return row === undefined ? null : mapAudienceSnapshotRow(row);
+      },
+
+      async findForRunAndContact(runId, contactId) {
+        const [row] = await db
+          .select()
+          .from(audienceSnapshots)
+          .where(
+            and(
+              eq(audienceSnapshots.campaignRunId, runId),
+              eq(audienceSnapshots.contactId, contactId),
+            ),
+          )
+          .orderBy(asc(audienceSnapshots.createdAt))
           .limit(1);
 
         return row === undefined ? null : mapAudienceSnapshotRow(row);
