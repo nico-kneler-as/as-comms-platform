@@ -274,8 +274,12 @@ function buildPendingTimelineItems(
         row.subject.trim().length > 0 ? row.subject : "Outbound email pending",
       direction: "outbound" as const,
       subject: row.subject,
-      fromHeader: null,
-      toHeader: null,
+      // The composer always sends from a project alias, so the pending row's
+      // sender is known before Gmail capture. Without these headers the
+      // inbox bubble-side resolver had no sender and drew the operator's
+      // own reply on the left (inbound) side until capture reconciled it.
+      fromHeader: row.fromAlias,
+      toHeader: row.toEmailNormalized,
       ccHeader: null,
       snippet: row.bodyPlaintext,
       bodyPreview: row.bodyPlaintext,

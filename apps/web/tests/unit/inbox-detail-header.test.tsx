@@ -713,6 +713,70 @@ describe("Inbox detail header", () => {
     ).not.toBeNull();
   });
 
+  it("groups repeated identity notices into one collapsed line per distinct match", async () => {
+    // Regression: Chrissy Very had 14 open identity cases (one per ingested
+    // message) that rendered as 14 stacked banners covering the timeline.
+    const detail = buildDetail();
+    const multiLila = {
+      kind: "identity" as const,
+      reasonLabel: "Multiple matching contacts",
+      explanation:
+        "More than one canonical contact matched the normalized identity evidence.",
+      otherContacts: [
+        { displayName: "Lila Sadler", email: "lila@adventurescientists.org" },
+      ],
+      moreCount: 0,
+      openedAtLabel: "1w ago",
+    };
+    const dupChristine = {
+      kind: "identity" as const,
+      reasonLabel: "Possible duplicate contact",
+      explanation:
+        "Salesforce Contact ID resolved safely, but weaker identity evidence points at a different canonical contact.",
+      otherContacts: [
+        { displayName: "Christine Very", email: "cml4355@gmail.com" },
+      ],
+      moreCount: 0,
+      openedAtLabel: "2mo ago",
+    };
+    const multiGianna = {
+      ...multiLila,
+      otherContacts: [
+        { displayName: "Gianna Haro", email: "gianna@adventurescientists.org" },
+      ],
+    };
+
+    activeSession = await renderDetail(
+      buildDetail({
+        contact: {
+          ...detail.contact,
+          hasUnresolved: true,
+          unresolvedCases: [
+            ...Array.from({ length: 7 }, () => multiLila),
+            ...Array.from({ length: 5 }, () => dupChristine),
+            multiGianna,
+          ],
+        },
+      }),
+    );
+
+    const banner = activeSession.container.querySelector('[role="status"]');
+    const text = banner?.textContent ?? "";
+    const occurrences = (needle: string) => text.split(needle).length - 1;
+
+    expect(occurrences("Matches: Lila Sadler")).toBe(1);
+    expect(occurrences("Matches: Christine Very")).toBe(1);
+    expect(occurrences("Matches: Gianna Haro")).toBe(1);
+    expect(text).toContain("×7");
+    expect(text).toContain("×5");
+    expect(text).toContain("13 identity review notices");
+
+    // Collapsed by default so it does not cover the timeline.
+    const details = banner?.querySelector("details");
+    expect(details).not.toBeNull();
+    expect(details?.hasAttribute("open")).toBe(false);
+  });
+
   it("falls back to the static unresolved banner line when no case details are available", async () => {
     const detail = buildDetail();
 
