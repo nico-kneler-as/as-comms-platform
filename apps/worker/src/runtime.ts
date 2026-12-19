@@ -457,6 +457,7 @@ function buildCampaignSendDependencies(input: {
       newsletterSuppressions: input.campaigns.newsletterSuppressions,
       salesforceEmailOptOuts: input.campaigns.salesforceContactStates,
       emailOptOuts: input.campaigns.emailOptOuts,
+      repeatedBounces: input.campaigns.repeatedBounces,
     },
   });
   const mergeRenderer = createMergeRenderer();

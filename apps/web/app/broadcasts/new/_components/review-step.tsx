@@ -249,7 +249,7 @@ export function ReviewStep({
           <div className="border-t border-slate-200 bg-slate-50/60 px-4 py-2 text-[11px] leading-relaxed text-slate-500">
             {isSmsLaunch
               ? "Audience freezes at launch. The SMS preview already accounts for consent, missing phones, and duplicate phone numbers."
-              : "Audience freezes at launch. Auto-excludes unsubscribed, hard-bounced, and contacts without an email on file."}
+              : "Audience freezes at launch. Auto-excludes unsubscribed, hard-bounced, bounced on their last 3 broadcasts (for 90 days), and contacts without an email on file."}
           </div>
         </SectionPanel>
 
