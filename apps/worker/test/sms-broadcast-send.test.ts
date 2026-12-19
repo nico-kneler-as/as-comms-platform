@@ -31,6 +31,68 @@ function buildCampaignRunWrapper(context: Stage1Context) {
   };
 }
 
+async function seedInboundSmsEvent(
+  repositories: {
+    readonly sourceEvidence: {
+      append(record: {
+        id: string;
+        provider: "twilio";
+        providerRecordType: string;
+        providerRecordId: string;
+        receivedAt: string;
+        occurredAt: string;
+        payloadRef: string;
+        idempotencyKey: string;
+        checksum: string;
+      }): Promise<unknown>;
+    };
+    readonly canonicalEvents: {
+      upsert(record: never): Promise<unknown>;
+    };
+  },
+  input: { readonly contactId: string; readonly occurredAt: string },
+) {
+  await repositories.sourceEvidence.append({
+    id: "evidence:inbound-1",
+    provider: "twilio",
+    providerRecordType: "message",
+    providerRecordId: "SMinbound1",
+    receivedAt: input.occurredAt,
+    occurredAt: input.occurredAt,
+    payloadRef: "twilio:webhooks/inbound:SMinbound1",
+    idempotencyKey: "twilio:message:SMinbound1",
+    checksum: "checksum",
+  });
+  await repositories.canonicalEvents.upsert({
+    id: "event:inbound-1",
+    contactId: input.contactId,
+    eventType: "communication.sms.inbound",
+    channel: "sms",
+    occurredAt: input.occurredAt,
+    contentFingerprint: null,
+    sourceEvidenceId: "evidence:inbound-1",
+    idempotencyKey: "twilio:message:SMinbound1:communication.sms.inbound",
+    provenance: {
+      primaryProvider: "twilio",
+      primarySourceEvidenceId: "evidence:inbound-1",
+      supportingSourceEvidenceIds: [],
+      winnerReason: "single_source",
+      sourceRecordType: "message",
+      sourceRecordId: "SMinbound1",
+      messageKind: "one_to_one",
+      campaignRef: null,
+      threadRef: {
+        crossProviderCollapseKey: null,
+        providerThreadId: null,
+      },
+      direction: "inbound",
+      notes: null,
+      inboxProjectionExclusionReason: null,
+    },
+    reviewState: "clear",
+  } as never);
+}
+
 async function seedUser(context: Stage1Context) {
   const now = new Date("2026-07-02T12:00:00.000Z");
   await context.settings.users.upsert({
@@ -297,6 +359,88 @@ describe("sms broadcast send task", () => {
     const run = await wrapper.campaigns.campaignRuns.findById("run-1");
     expect(run?.state).toBe("complete");
     expect(run?.completedAt).toBe("2026-07-02T12:03:00.000Z");
+  });
+
+  it("does not count a broadcast SMS as a reply (D-063)", async () => {
+    if (context === null) {
+      throw new Error("Expected test context.");
+    }
+
+    await seedContact(context, {
+      id: "contact-1",
+      phoneE164: "+14065550123",
+    });
+    await seedInboundSmsEvent(context.repositories, {
+      contactId: "contact-1",
+      occurredAt: "2026-07-02T11:00:00.000Z",
+    });
+    await context.repositories.inboxProjection.upsert({
+      contactId: "contact-1",
+      bucket: "New",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: "2026-07-02T11:00:00.000Z",
+      lastOutboundAt: null,
+      lastActivityAt: "2026-07-02T11:00:00.000Z",
+      snippet: "Inbound question",
+      archivedAt: null,
+      lastCanonicalEventId: "event:inbound-1",
+      lastEventType: "communication.sms.inbound",
+    });
+    await seedRun(context, {
+      id: "run-1",
+      state: "scheduled",
+    });
+    await seedConsent(context, {
+      id: "consent-1",
+      contactId: "contact-1",
+      phoneE164: "+14065550123",
+      status: "opted_in",
+      createdAt: "2026-07-02T12:01:00.000Z",
+    });
+    await seedMessage(context, {
+      id: "message-1",
+      contactId: "contact-1",
+      runId: "run-1",
+      phoneE164: "+14065550123",
+      status: "queued",
+      createdAt: "2026-07-02T12:02:00.000Z",
+    });
+
+    const wrapper = buildCampaignRunWrapper(context);
+    const task = createSmsBroadcastSendTask({
+      campaignRuns: wrapper.campaignRuns,
+      repositories: {
+        smsMessages: context.repositories.smsMessages,
+        consentRecords: context.repositories.consentRecords,
+      },
+      provider: {
+        sendSms: vi.fn().mockResolvedValue({
+          messageSid: "SM-broadcast-1",
+          segments: 1,
+        }),
+      },
+      smsEnabled: true,
+      now: () => new Date("2026-07-02T12:03:00.000Z"),
+    });
+
+    await task({ runId: "run-1" }, {} as never);
+
+    await expect(
+      context.repositories.smsMessages.findByTwilioSid("SM-broadcast-1"),
+    ).resolves.toMatchObject({ sendStatus: "sent" });
+    await expect(
+      context.repositories.canonicalEvents.findByIdempotencyKey(
+        "twilio:message:SM-broadcast-1:communication.sms.outbound",
+      ),
+    ).resolves.toBeNull();
+    const projection =
+      await context.repositories.inboxProjection.findByContactId("contact-1");
+    expect(projection).toMatchObject({
+      bucket: "New",
+      lastOutboundAt: null,
+      lastActivityAt: "2026-07-02T11:00:00.000Z",
+    });
   });
 
   it("suppresses rows whose consent is revoked at send time", async () => {

@@ -12,6 +12,7 @@ import {
   computePendingComposerOutboundFingerprint,
   firstNameFromName,
   maskKnowledgeExample,
+  recordTwilioOneToOneSmsOutbound,
   renderSignatureTemplate,
   smsMetrics,
   toE164,
@@ -1665,6 +1666,26 @@ export async function sendSmsAction(
       status: "sent",
       sentAt: attemptedAt,
     });
+
+    // The SMS has left; recording it for the inbox row must not turn a
+    // delivered message into a reported failure (the operator would resend).
+    try {
+      await recordTwilioOneToOneSmsOutbound({
+        repositories: runtime.repositories,
+        normalization: runtime.normalization,
+        contactId,
+        twilioMessageSid: sendResult.messageSid,
+        phoneE164,
+        senderPhoneE164: sender.phoneE164,
+        body,
+        occurredAt: attemptedAt,
+      });
+    } catch (error) {
+      console.error("SMS sent but the inbox row was not updated.", {
+        messageId,
+        error,
+      });
+    }
 
     if (saveAsKnowledge && knowledgeProjectId !== null) {
       try {
