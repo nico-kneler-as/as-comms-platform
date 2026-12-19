@@ -51,6 +51,68 @@ function buildInput(
   };
 }
 
+async function seedInboundSmsEvent(
+  repositories: {
+    readonly sourceEvidence: {
+      append(record: {
+        id: string;
+        provider: "twilio";
+        providerRecordType: string;
+        providerRecordId: string;
+        receivedAt: string;
+        occurredAt: string;
+        payloadRef: string;
+        idempotencyKey: string;
+        checksum: string;
+      }): Promise<unknown>;
+    };
+    readonly canonicalEvents: {
+      upsert(record: never): Promise<unknown>;
+    };
+  },
+  input: { readonly contactId: string; readonly occurredAt: string },
+) {
+  await repositories.sourceEvidence.append({
+    id: "evidence:inbound-1",
+    provider: "twilio",
+    providerRecordType: "message",
+    providerRecordId: "SMinbound1",
+    receivedAt: input.occurredAt,
+    occurredAt: input.occurredAt,
+    payloadRef: "twilio:webhooks/inbound:SMinbound1",
+    idempotencyKey: "twilio:message:SMinbound1",
+    checksum: "checksum",
+  });
+  await repositories.canonicalEvents.upsert({
+    id: "event:inbound-1",
+    contactId: input.contactId,
+    eventType: "communication.sms.inbound",
+    channel: "sms",
+    occurredAt: input.occurredAt,
+    contentFingerprint: null,
+    sourceEvidenceId: "evidence:inbound-1",
+    idempotencyKey: "twilio:message:SMinbound1:communication.sms.inbound",
+    provenance: {
+      primaryProvider: "twilio",
+      primarySourceEvidenceId: "evidence:inbound-1",
+      supportingSourceEvidenceIds: [],
+      winnerReason: "single_source",
+      sourceRecordType: "message",
+      sourceRecordId: "SMinbound1",
+      messageKind: "one_to_one",
+      campaignRef: null,
+      threadRef: {
+        crossProviderCollapseKey: null,
+        providerThreadId: null,
+      },
+      direction: "inbound",
+      notes: null,
+      inboxProjectionExclusionReason: null,
+    },
+    reviewState: "clear",
+  } as never);
+}
+
 describe("sendSmsAction", () => {
   let runtime: Stage1WebTestRuntime | null = null;
   const originalSmsEnabled = process.env.SMS_ENABLED;
@@ -243,6 +305,105 @@ describe("sendSmsAction", () => {
       twilioMessageSid: "SM123",
       sendStatus: "sent",
     });
+  });
+
+  it("counts an operator SMS as a reply: sets lastOutboundAt, keeps the bucket", async () => {
+    if (!runtime) {
+      throw new Error("Expected runtime.");
+    }
+
+    await runtime.context.repositories.consentRecords.insert({
+      id: "consent-reply",
+      contactId: "contact-1",
+      phoneE164: "+14065550123",
+      status: "opted_in",
+      source: "operator_attestation",
+      sourceDetail: null,
+      consentedAt: new Date("2026-05-03T12:00:00.000Z"),
+      revokedAt: null,
+      recordedByUserId: "user:operator",
+      notes: null,
+      createdAt: new Date("2026-05-03T12:00:00.000Z"),
+      updatedAt: new Date("2026-05-03T12:00:00.000Z"),
+    });
+    await seedInboundSmsEvent(runtime.context.repositories, {
+      contactId: "contact-1",
+      occurredAt: "2026-05-03T11:00:00.000Z",
+    });
+    await runtime.context.repositories.inboxProjection.upsert({
+      contactId: "contact-1",
+      bucket: "New",
+      needsFollowUp: false,
+      hasUnresolved: false,
+      lastInboundAt: "2026-05-03T11:00:00.000Z",
+      lastOutboundAt: null,
+      lastActivityAt: "2026-05-03T11:00:00.000Z",
+      snippet: "Can I swap my survey date?",
+      archivedAt: null,
+      lastCanonicalEventId: "event:inbound-1",
+      lastEventType: "communication.sms.inbound",
+    });
+    sendSmsViaTwilio.mockResolvedValue({
+      messageSid: "SMreply1",
+      segments: 1,
+    });
+
+    const result = await sendSmsAction(buildInput());
+
+    expect(result.ok).toBe(true);
+    const event =
+      await runtime.context.repositories.canonicalEvents.findByIdempotencyKey(
+        "twilio:message:SMreply1:communication.sms.outbound",
+      );
+    expect(event).toMatchObject({
+      contactId: "contact-1",
+      eventType: "communication.sms.outbound",
+      channel: "sms",
+      provenance: {
+        primaryProvider: "twilio",
+        messageKind: "one_to_one",
+        sourceRecordId: "SMreply1",
+        direction: "outbound",
+      },
+    });
+    const projection =
+      await runtime.context.repositories.inboxProjection.findByContactId(
+        "contact-1",
+      );
+    expect(projection?.lastOutboundAt).toBe(event?.occurredAt);
+    expect(projection?.lastActivityAt).toBe(event?.occurredAt);
+    expect(projection?.lastInboundAt).toBe("2026-05-03T11:00:00.000Z");
+    // D-063 / inbox bundle: sending does not move New -> Opened here.
+    expect(projection?.bucket).toBe("New");
+    expect(projection?.snippet).toBe("Field update confirmed.");
+  });
+
+  it("does not record a reply when the Twilio send fails", async () => {
+    if (!runtime) {
+      throw new Error("Expected runtime.");
+    }
+
+    await runtime.context.repositories.consentRecords.insert({
+      id: "consent-fail",
+      contactId: "contact-1",
+      phoneE164: "+14065550123",
+      status: "opted_in",
+      source: "operator_attestation",
+      sourceDetail: null,
+      consentedAt: new Date("2026-05-03T12:00:00.000Z"),
+      revokedAt: null,
+      recordedByUserId: "user:operator",
+      notes: null,
+      createdAt: new Date("2026-05-03T12:00:00.000Z"),
+      updatedAt: new Date("2026-05-03T12:00:00.000Z"),
+    });
+    sendSmsViaTwilio.mockRejectedValue(new Error("twilio down"));
+
+    await sendSmsAction(buildInput());
+
+    await expect(
+      runtime.context.repositories.inboxProjection.findByContactId("contact-1"),
+    ).resolves.toBeNull();
   });
 
   it("captures project knowledge for SMS when saveAsKnowledge is true", async () => {
