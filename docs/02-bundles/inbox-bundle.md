@@ -4,7 +4,7 @@
 **Audience:** implementers working on one-to-one operator workflows  
 **When to read:** before Inbox routes, queue logic, timeline logic, or reply flows  
 **Authority:** derivative bundle; core truth lives in `01-core/*`
-**Last reviewed:** 2026-07-23
+**Last reviewed:** 2026-12-19
 
 ## Purpose
 
@@ -72,6 +72,7 @@ Build the one-to-one operator workspace on top of canonical projections.
 - opening, replying, new inbound resets, and follow-up toggles stay consistent without collapsing bucket and follow-up semantics
 - timeline ordering is strictly chronological (`occurredAt`, ID tie-break); volunteer-lifecycle reordering applies only inside adjacent same-day lifecycle runs and never displaces a message
 - broadcast events do not mutate Inbox bucket state
+- automatic replies (out-of-office; provenance `messageKind = 'auto'` on inbound email) stay on the timeline marked "Automatic reply" but do not flip a row to `New`, advance `lastInboundAt`, or count as replies (D-068)
 - inbox server views render dynamically (D-040): `revalidateInboxContact` is preserved as an integration point but currently a no-op; interactive actions call `router.refresh()` to re-read fresh server-rendered state without disturbing client editor / composer state
 - staff/admin Gmail delivered to the monitored inbox counts as inbound attention unless it is sent from the monitored mailbox/project alias itself (D-041); do not broaden the default Inbox beyond inbound 1:1 communication rows
 - non-volunteer rows render as `AS` (green) when the contact's primary email is `@adventurescientists.org`, otherwise as `External` (amber)

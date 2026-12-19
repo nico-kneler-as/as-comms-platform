@@ -177,6 +177,12 @@ function resolveFamily(
     return "auto_email";
   }
 
+  // Inbound automatic replies (out-of-office) are still mail from the
+  // contact: they render as an email bubble, marked by `isAutoReply`.
+  if (eventType === "communication.email.inbound" && messageKind === "auto") {
+    return "one_to_one_email";
+  }
+
   if (eventType === "communication.sms.outbound" && messageKind === "auto") {
     return "auto_sms";
   }
@@ -1223,6 +1229,10 @@ function buildTimelineItemsFromRows(input: {
             null,
           rfc822MessageId: gmailDetail?.rfc822MessageId ?? null,
           inReplyToRfc822: null,
+          ...(event.eventType === "communication.email.inbound" &&
+          provenance.messageKind === "auto"
+            ? { isAutoReply: true }
+            : {}),
           sendStatus: null,
           // attachmentCount is derived in the inbox selector view-model
           // layer from the (singly-batched) attachments load — see

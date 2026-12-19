@@ -790,6 +790,8 @@ export async function getRunDetailModel(input: {
           on c.id = cel.contact_id
         where cel.event_type = 'communication.email.inbound'
           and cel.occurred_at > ${threshold}::timestamptz
+          -- Automatic replies (out-of-office) are not replies (D-068).
+          and coalesce(cel.provenance->>'messageKind', '') <> 'auto'
           and exists (
             select 1
             from audience_snapshots snapshot
@@ -805,6 +807,7 @@ export async function getRunDetailModel(input: {
           from canonical_event_ledger cel
           where cel.event_type = 'communication.email.inbound'
             and cel.occurred_at > ${threshold}::timestamptz
+            and coalesce(cel.provenance->>'messageKind', '') <> 'auto'
             and exists (
               select 1
               from audience_snapshots snapshot

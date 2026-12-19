@@ -17,6 +17,7 @@ import {
 } from "../providers/gmail.js";
 import {
   buildGmailMessageRecord,
+  readGmailHeader,
   type GmailProviderCloseMessageInput
 } from "../providers/gmail-record-builder.js";
 import {
@@ -146,6 +147,9 @@ export interface GmailMailboxApiClient {
   }): Promise<GmailMessageMetadata | null>;
 }
 
+// Exact-name match on purpose: the checksum must stay byte-stable for messages
+// already captured, or every re-capture would supersede its source evidence.
+// Header *reads* are case-insensitive (readGmailHeader); this filter is not.
 function selectLiveGmailChecksumHeaders(
   headers: Readonly<Record<string, string>>
 ): Record<string, string> {
@@ -420,9 +424,13 @@ export async function mapLiveGmailMessageToRecord(input: {
   readonly receivedAt: string;
 }): Promise<GmailRecord> {
   const headers = buildHeaderRecord(input.message.payload.headers ?? []);
-  const topLevelMimeType = (headers["Content-Type"] ?? "").toLowerCase();
-  const fromHeader = headers.From ?? "";
-  const subjectHeader = (headers.Subject ?? "").toLowerCase().trimStart();
+  const topLevelMimeType = (
+    readGmailHeader(headers, "Content-Type") ?? ""
+  ).toLowerCase();
+  const fromHeader = readGmailHeader(headers, "From") ?? "";
+  const subjectHeader = (readGmailHeader(headers, "Subject") ?? "")
+    .toLowerCase()
+    .trimStart();
   const isPossiblyDsn =
     fromHeader.toLowerCase().includes("mailer-daemon") ||
     fromHeader.toLowerCase().includes("mail delivery subsystem") ||

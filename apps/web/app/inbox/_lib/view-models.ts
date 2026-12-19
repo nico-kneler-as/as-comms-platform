@@ -304,6 +304,11 @@ export interface InboxTimelineEntryViewModel {
   readonly threadId: string | null;
   readonly rfc822MessageId: string | null;
   readonly inReplyToRfc822: string | null;
+  /**
+   * Inbound automatic reply (out-of-office and similar). The bubble shows an
+   * "Automatic reply" marker; it never counts as a volunteer reply (D-068).
+   */
+  readonly isAutoReply?: boolean;
   readonly sendStatus: InboxTimelineEntrySendStatus;
   readonly failedReason: string | null;
   readonly failedDetail: string | null;
