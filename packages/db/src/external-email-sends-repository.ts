@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 
 import type {
@@ -483,6 +483,86 @@ export async function findExternalEmailSendById(
     .where(eq(externalEmailSends.id, id))
     .limit(1);
   return row === undefined ? null : mapSendRow(row);
+}
+
+/**
+ * Lifecycle emails that went out before Houston had the recipient's contact
+ * (Endurance sends "You're in" the moment someone is approved; Houston only
+ * learns the contact at its next Salesforce poll). Oldest first, with the
+ * sender's system, so the timeline event can be recorded the way the send
+ * path does. Only `sent` rows with a Postmark message id: nothing else went
+ * out.
+ */
+export async function listUnlinkedLifecycleExternalEmailSends(
+  db: ExternalEmailSendsDatabase,
+  input: { readonly createdSince: Date; readonly limit: number },
+): Promise<
+  readonly {
+    readonly record: ExternalEmailSendRecord;
+    readonly senderSystem: ExternalSenderRecord["system"];
+  }[]
+> {
+  const rows = await db
+    .select({ send: externalEmailSends, system: externalSenders.system })
+    .from(externalEmailSends)
+    .innerJoin(externalSenders, eq(externalSenders.id, externalEmailSends.senderId))
+    .where(
+      and(
+        eq(externalEmailSends.category, "lifecycle"),
+        eq(externalEmailSends.contactMatch, "no_contact"),
+        eq(externalEmailSends.status, "sent"),
+        isNotNull(externalEmailSends.providerMessageId),
+        gte(externalEmailSends.createdAt, input.createdSince),
+      ),
+    )
+    .orderBy(asc(externalEmailSends.createdAt), asc(externalEmailSends.id))
+    .limit(Math.max(1, Math.min(input.limit, 500)));
+  return rows.map((row) => ({
+    record: mapSendRow(row.send),
+    senderSystem: row.system as ExternalSenderRecord["system"],
+  }));
+}
+
+/** Sent lifecycle emails Houston matched to more than one contact. */
+export async function countAmbiguousLifecycleExternalEmailSends(
+  db: ExternalEmailSendsDatabase,
+  input: { readonly createdSince: Date },
+): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(externalEmailSends)
+    .where(
+      and(
+        eq(externalEmailSends.category, "lifecycle"),
+        eq(externalEmailSends.contactMatch, "ambiguous_contact"),
+        eq(externalEmailSends.status, "sent"),
+        gte(externalEmailSends.createdAt, input.createdSince),
+      ),
+    );
+  return row?.count ?? 0;
+}
+
+/**
+ * Links a `no_contact` send to the contact found later. Conditional on the
+ * row still being `no_contact`, so a second run never rewrites it.
+ */
+export async function linkExternalEmailSendContact(
+  db: ExternalEmailSendsDatabase,
+  id: string,
+  contactId: string,
+  at: Date,
+): Promise<boolean> {
+  const rows = await db
+    .update(externalEmailSends)
+    .set({ contactId, contactMatch: "matched", updatedAt: at })
+    .where(
+      and(
+        eq(externalEmailSends.id, id),
+        eq(externalEmailSends.contactMatch, "no_contact"),
+      ),
+    )
+    .returning({ id: externalEmailSends.id });
+  return rows.length > 0;
 }
 
 const DELIVERY_STATUS_RANK_SQL = (column: typeof externalEmailSends.deliveryStatus) =>

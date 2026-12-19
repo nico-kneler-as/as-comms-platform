@@ -98,6 +98,11 @@ import {
   type ReconcileSupersededProjectionsTaskDependencies,
 } from "./jobs/reconcile-superseded-projections.js";
 import {
+  createReconcileExternalSendContactsTask,
+  reconcileExternalSendContactsJobName,
+  type ReconcileExternalSendContactsTaskDependencies,
+} from "./jobs/reconcile-external-send-contacts.js";
+import {
   createReconcileStrandedCampaignRunsTask,
   reconcileStrandedCampaignRunsJobName,
   type ReconcileStrandedCampaignRunsTaskDependencies,
@@ -165,6 +170,7 @@ export function createTaskList(
     readonly reconcileSalesforceState?: ReconcileSalesforceStateTaskDependencies;
     readonly reconcileSupersededProjections?: ReconcileSupersededProjectionsTaskDependencies;
     readonly reconcileStrandedCampaignRuns?: ReconcileStrandedCampaignRunsTaskDependencies;
+    readonly reconcileExternalSendContacts?: ReconcileExternalSendContactsTaskDependencies;
     readonly synthesizeProjectKnowledge?: SynthesizeProjectKnowledgeDependencies;
     readonly pollPostmarkSenderStatus?: PollPostmarkSenderStatusDependencies;
   },
@@ -326,6 +332,14 @@ export function createTaskList(
           [reconcileStrandedCampaignRunsJobName]:
             createReconcileStrandedCampaignRunsTask(
               input.reconcileStrandedCampaignRuns,
+            ),
+        }),
+    ...(input?.reconcileExternalSendContacts === undefined
+      ? {}
+      : {
+          [reconcileExternalSendContactsJobName]:
+            createReconcileExternalSendContactsTask(
+              input.reconcileExternalSendContacts,
             ),
         }),
     ...(input?.notionKnowledgeSync === undefined
