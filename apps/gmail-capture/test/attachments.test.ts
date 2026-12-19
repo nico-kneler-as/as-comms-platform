@@ -50,6 +50,7 @@ function buildGmailRecord(input: {
     bodyTextPreview: "See attached",
     bodyKind: "plaintext",
     dsnOriginalMessageId: null,
+    isAutoReply: false,
     threadId: "thread-1",
     rfc822MessageId: `<${input.recordId}@example.org>`,
     capturedMailbox: "volunteers@example.org",
