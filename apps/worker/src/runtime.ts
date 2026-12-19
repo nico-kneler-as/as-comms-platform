@@ -104,6 +104,7 @@ import {
 } from "./orchestration/index.js";
 import { createTaskList } from "./tasks.js";
 import { reconcileIdentityQueueJobName } from "./jobs/reconcile-identity-queue.js";
+import { reconcileExternalSendContactsJobName } from "./jobs/reconcile-external-send-contacts.js";
 import { reconcileStaleRunningJobName } from "./jobs/reconcile-stale-running.js";
 import {
   reconcileSupersededProjectionsJobName,
@@ -232,6 +233,7 @@ export function buildWorkerCrontab(
     `* * * * * ${reconcileStaleRunningJobName} ?id=stale-running-sweep&max=1`,
     `*/5 * * * * ${reconcileStrandedCampaignRunsJobName} ?id=stranded-campaign-run-reconcile&max=1`,
     `*/15 * * * * ${reconcileIdentityQueueJobName} ?id=identity-queue-reconcile&max=1`,
+    `*/15 * * * * ${reconcileExternalSendContactsJobName} ?id=external-send-contacts-reconcile&max=1`,
     `*/10 * * * * ${pollInboxReadStateJobName} ?id=inbox-read-state-poll&max=1`,
     `0 10 * * * ${dedupHistoricalLedgerJobName} ?id=dedup-historical-ledger&max=1`,
     `30 10 * * * ${reconcileCaptureGapsJobName} ?id=capture-gap-reconcile&max=1`,
@@ -1634,6 +1636,11 @@ export async function createStage1WorkerRuntimeServices(
       reconcileStrandedCampaignRuns: {
         db: connection.db,
         repositories,
+      },
+      reconcileExternalSendContacts: {
+        db: connection.db,
+        persistence,
+        normalization,
       },
     }),
     dispose() {
