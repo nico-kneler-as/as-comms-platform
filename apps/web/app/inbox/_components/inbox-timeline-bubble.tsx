@@ -22,6 +22,7 @@ import type { InboxTimelineEntryViewModel } from "../_lib/view-models";
 import { autolinkText } from "./_autolink";
 import { EmailParticipantHeader } from "./email-participant-header";
 import { InboxAvatar } from "./inbox-avatar";
+import { InboxChip } from "./inbox-chip";
 import { formatBytes } from "./composer-shared";
 import {
   AdventureScientistsLogo,
@@ -551,6 +552,12 @@ export function MessageBubble({
             isRetrying={isRetrying}
             {...(onRetryPending === undefined ? {} : { onRetryPending })}
           />
+        ) : null}
+
+        {isEmail && entry.isAutoReply === true ? (
+          <div className="mb-1.5">
+            <InboxChip tone="neutral">Automatic reply</InboxChip>
+          </div>
         ) : null}
 
         {isEmail && entry.subject ? (

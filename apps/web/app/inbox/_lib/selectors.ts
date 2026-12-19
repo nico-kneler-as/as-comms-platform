@@ -2754,6 +2754,10 @@ function buildTimelineEntry(input: {
       input.item.family === "one_to_one_email"
         ? (input.item.inReplyToRfc822 ?? null)
         : null,
+    ...(input.item.family === "one_to_one_email" &&
+    input.item.isAutoReply === true
+      ? { isAutoReply: true }
+      : {}),
     sendStatus:
       input.item.family === "one_to_one_email" ||
       input.item.family === "one_to_one_sms"
