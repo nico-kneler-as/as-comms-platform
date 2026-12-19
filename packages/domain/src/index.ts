@@ -39,6 +39,7 @@ export * from "./pending-outbounds.js";
 export * from "./pii-mask.js";
 export * from "./phone.js";
 export * from "./readiness.js";
+export * from "./repeated-bounce.js";
 export * from "./residence-state.js";
 export * from "./residence-state-filter.js";
 export * from "./salesforce-contact-states.js";

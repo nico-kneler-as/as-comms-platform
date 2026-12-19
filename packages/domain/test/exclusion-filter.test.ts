@@ -115,6 +115,8 @@ function createFilter(input: {
   newsletterSuppressionRows?: readonly NewsletterSuppressionRow[];
   ledgerAllEmails?: readonly string[];
   ledgerListEmails?: Readonly<Record<string, readonly string[]>>;
+  repeatedBounceEmails?: readonly string[];
+  listRepeatedBounceEmails?: (at: Date) => Promise<ReadonlySet<string>>;
 }): ExclusionFilter {
   const suppressed = new Set(input.suppressedEmails ?? []);
   // `newsletterSuppressedEmails` are Mailchimp newsletter unsubscribes.
@@ -172,6 +174,10 @@ function createFilter(input: {
             ),
           ),
       },
+      repeatedBounces: {
+        listEmails: input.listRepeatedBounceEmails ??
+          (() => Promise.resolve(new Set(input.repeatedBounceEmails ?? []))),
+      },
     },
   });
 }
@@ -180,6 +186,7 @@ describe("createExclusionFilter", () => {
   describe("decideRecipientExclusion", () => {
     const none: RecipientExclusionFacts = {
       suppressed: false,
+      repeatedBounce: false,
       salesforceEmailOptOut: false,
       newsletterSuppression: null,
       allOptOut: false,
@@ -210,6 +217,10 @@ describe("createExclusionFilter", () => {
       ["a project opt-out is ignored on a list send", { projectOptOut: true }, list, null],
       ["a Salesforce Email Opt Out is excluded on a list send", { salesforceEmailOptOut: true }, list, "opted_out_salesforce"],
       ["a suppression-list match is excluded on a list send", { suppressed: true }, list, "suppressed"],
+      ["a repeatedly bouncing address is excluded on a list send", { repeatedBounce: true }, list, "bounced_repeatedly"],
+      ["a repeatedly bouncing address is excluded on a newsletter send", { repeatedBounce: true }, newsletter, "bounced_repeatedly"],
+      ["a repeatedly bouncing address is excluded on a project send", { repeatedBounce: true }, project, "bounced_repeatedly"],
+      ["a suppression-list match outranks repeated bounces", { suppressed: true, repeatedBounce: true }, project, "suppressed"],
       ["nothing known is sendable on a list send", {}, list, null],
     ] as const)("%s", (_label, partial, scope, expected) => {
       expect(
@@ -218,6 +229,95 @@ describe("createExclusionFilter", () => {
           scope,
         ),
       ).toBe(expected);
+    });
+  });
+
+  describe("repeated bounces", () => {
+    it("leaves out an address whose last broadcasts all bounced, by email", async () => {
+      const filter = createFilter({
+        run: buildRun("newsletter"),
+        repeatedBounceEmails: ["bouncy@example.org"],
+      });
+
+      const result = await filter.applyExclusions(
+        [
+          { ...buildMember("bouncy"), frozenEmail: " Bouncy@Example.org " },
+          buildMember("fine"),
+        ],
+        "run-newsletter",
+        new Date("2026-12-19T12:00:00.000Z"),
+      );
+
+      expect(result.eligible.map((member) => member.contactId)).toEqual(["fine"]);
+      expect(result.excluded).toEqual([
+        expect.objectContaining({ contactId: "bouncy", reason: "bounced_repeatedly" }),
+      ]);
+    });
+
+    it("never applies to SMS", async () => {
+      const listEmails = vi.fn(() =>
+        Promise.resolve(new Set(["bouncy@example.org"])),
+      );
+      const filter = createFilter({
+        run: buildRun("project", { launchType: "sms" }),
+        listRepeatedBounceEmails: listEmails,
+      });
+
+      const result = await filter.applyExclusions(
+        [buildMember("bouncy")],
+        "run-project",
+        new Date("2026-12-19T12:00:00.000Z"),
+      );
+
+      expect(result.eligible).toHaveLength(1);
+      expect(listEmails).not.toHaveBeenCalled();
+    });
+
+    it("loads the set once per 10 minutes, not once per recipient", async () => {
+      const listEmails = vi.fn(() =>
+        Promise.resolve(new Set(["bouncy@example.org"])),
+      );
+      const filter = createFilter({
+        run: buildRun("newsletter"),
+        listRepeatedBounceEmails: listEmails,
+      });
+      const start = new Date("2026-12-19T12:00:00.000Z").getTime();
+
+      for (let minute = 0; minute < 10; minute += 1) {
+        await filter.applyExclusions(
+          [buildMember("bouncy")],
+          "run-newsletter",
+          new Date(start + minute * 60_000),
+        );
+      }
+      expect(listEmails).toHaveBeenCalledTimes(1);
+
+      await filter.applyExclusions(
+        [buildMember("bouncy")],
+        "run-newsletter",
+        new Date(start + 11 * 60_000),
+      );
+      expect(listEmails).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not reuse a failed load", async () => {
+      const listEmails = vi
+        .fn<(at: Date) => Promise<ReadonlySet<string>>>()
+        .mockRejectedValueOnce(new Error("db down"))
+        .mockResolvedValue(new Set());
+      const filter = createFilter({
+        run: buildRun("newsletter"),
+        listRepeatedBounceEmails: listEmails,
+      });
+      const at = new Date("2026-12-19T12:00:00.000Z");
+
+      await expect(
+        filter.applyExclusions([buildMember("a")], "run-newsletter", at),
+      ).rejects.toThrow("db down");
+      await expect(
+        filter.applyExclusions([buildMember("a")], "run-newsletter", at),
+      ).resolves.toMatchObject({ excluded: [] });
+      expect(listEmails).toHaveBeenCalledTimes(2);
     });
   });
 

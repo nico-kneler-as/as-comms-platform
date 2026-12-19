@@ -318,6 +318,7 @@ function createOrchestrator(
           newsletterSuppressions: campaigns.newsletterSuppressions,
           salesforceEmailOptOuts: campaigns.salesforceContactStates,
           emailOptOuts: campaigns.emailOptOuts,
+          repeatedBounces: campaigns.repeatedBounces,
         },
       }),
       mergeRenderer: createMergeRenderer(),

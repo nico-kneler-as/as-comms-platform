@@ -350,6 +350,7 @@ function createCampaignSendOrchestratorForRepositories(input: {
         newsletterSuppressions: input.campaigns.newsletterSuppressions,
         salesforceEmailOptOuts: input.campaigns.salesforceContactStates,
         emailOptOuts: input.campaigns.emailOptOuts,
+        repeatedBounces: input.campaigns.repeatedBounces,
       },
     }),
     mergeRenderer: createMergeRenderer(),
@@ -729,6 +730,7 @@ async function freezeNewsletterAudienceForSend(input: {
       newsletterSuppressions: input.transaction.campaigns.newsletterSuppressions,
       salesforceEmailOptOuts: input.transaction.campaigns.salesforceContactStates,
       emailOptOuts: input.transaction.campaigns.emailOptOuts,
+      repeatedBounces: input.transaction.campaigns.repeatedBounces,
     },
   });
   if (
