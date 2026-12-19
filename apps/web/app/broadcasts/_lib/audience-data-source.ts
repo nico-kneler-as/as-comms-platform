@@ -1443,6 +1443,7 @@ export async function previewComposedAudience(runId: string): Promise<{
       newsletterSuppressions: runtime.campaigns.newsletterSuppressions,
       salesforceEmailOptOuts: runtime.campaigns.salesforceContactStates,
       emailOptOuts: runtime.campaigns.emailOptOuts,
+      repeatedBounces: runtime.campaigns.repeatedBounces,
     },
   }).applyExclusions(composed.members, runId, at);
   return {
@@ -2584,6 +2585,7 @@ export async function loadCsvNewsletterLeaversAction(input: {
           newsletterSuppressions: runtime.campaigns.newsletterSuppressions,
           salesforceEmailOptOuts: runtime.campaigns.salesforceContactStates,
           emailOptOuts: runtime.campaigns.emailOptOuts,
+          repeatedBounces: runtime.campaigns.repeatedBounces,
         },
       }).applyExclusions(members, run.id, at);
 

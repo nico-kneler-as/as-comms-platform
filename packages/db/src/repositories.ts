@@ -38,6 +38,8 @@ import type {
 import {
   defineStage1RepositoryBundle,
   defineStage2RepositoryBundle,
+  REPEATED_BOUNCE_STRIKES,
+  repeatedBounceWindowStart,
 } from "@as-comms/domain";
 import { tryNormalizePhoneE164 } from "@as-comms/domain/phone";
 import { aiKnowledgeSourcesSchema } from "@as-comms/contracts";
@@ -577,6 +579,14 @@ export interface Stage5RepositoryBundle {
       at: Date,
     ): Promise<SuppressionListRecord | null>;
     listAll(): Promise<readonly SuppressionListRecord[]>;
+  };
+  /**
+   * Addresses left out of email broadcasts because their last few broadcast
+   * sends all bounced (see `@as-comms/domain` repeated-bounce). Computed from
+   * audience snapshots; nothing is stored.
+   */
+  readonly repeatedBounces: {
+    listEmails(at: Date): Promise<ReadonlySet<string>>;
   };
   readonly newsletterSubscribers: {
     findById(id: string): Promise<NewsletterSubscriberRecord | null>;
@@ -9359,6 +9369,62 @@ export function createStage5RepositoryBundle(
           );
 
         return rows.map(mapContactConsentRow);
+      },
+    },
+
+    repeatedBounces: {
+      async listEmails(at) {
+        const atIso = at.toISOString();
+        const windowStartIso = repeatedBounceWindowStart(at).toISOString();
+        // A send counts as bounced only if nothing shows it arrived: a late
+        // bounce can overwrite "delivered", so delivered_at, opens and clicks
+        // keep an address in. Only addresses with enough bounces at all are
+        // ranked, which keeps this to a fraction of a second.
+        const result = await db.execute(sql<{ email: string }>`
+          with candidates as (
+            select lower(btrim(b.frozen_email)) as email
+            from audience_snapshots b
+            where b.delivery_status = 'bounced'
+              and b.provider_message_id is not null
+              and b.sent_at is not null
+              and b.sent_at <= ${atIso}::timestamptz
+            group by 1
+            having count(*) >= ${REPEATED_BOUNCE_STRIKES}
+              and max(coalesce(b.bounced_at, b.sent_at)) > ${windowStartIso}::timestamptz
+          ),
+          ranked as (
+            select
+              lower(btrim(a.frozen_email)) as email,
+              a.delivery_status = 'bounced'
+                and a.delivered_at is null
+                and a.opened_at is null
+                and a.clicked_at is null as bounced,
+              coalesce(a.bounced_at, a.sent_at) as bounced_at,
+              row_number() over (
+                partition by lower(btrim(a.frozen_email))
+                order by a.sent_at desc, a.id desc
+              ) as rn
+            from audience_snapshots a
+            join campaign_runs r on r.id = a.campaign_run_id
+            join candidates c on c.email = lower(btrim(a.frozen_email))
+            where r.launch_type in ('normal_email', 'html_email')
+              and a.provider_message_id is not null
+              and a.sent_at is not null
+              and a.sent_at <= ${atIso}::timestamptz
+          )
+          select email
+          from ranked
+          where rn <= ${REPEATED_BOUNCE_STRIKES}
+          group by email
+          having count(*) = ${REPEATED_BOUNCE_STRIKES}
+            and bool_and(bounced)
+            and max(bounced_at) > ${windowStartIso}::timestamptz
+        `);
+        const rows = Array.isArray(result)
+          ? (result as readonly { email: string }[])
+          : ((result as { rows?: readonly { email: string }[] }).rows ?? []);
+
+        return new Set(rows.map((row) => row.email));
       },
     },
 

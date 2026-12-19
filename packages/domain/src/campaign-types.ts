@@ -18,6 +18,7 @@ export interface AudienceMember {
 export interface ExcludedMember extends AudienceMember {
   readonly reason:
     | "suppressed"
+    | "bounced_repeatedly"
     | "opted_out_project"
     | "opted_out_newsletter"
     | "opted_out_all"

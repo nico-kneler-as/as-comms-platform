@@ -81,6 +81,10 @@ interface ExclusionFilterRepositories {
   readonly emailOptOuts: {
     listEmails(scope: EmailOptOutScope, at: Date): Promise<ReadonlySet<string>>;
   };
+  /** Addresses whose last broadcast sends all bounced (repeated-bounce.ts). */
+  readonly repeatedBounces: {
+    listEmails(at: Date): Promise<ReadonlySet<string>>;
+  };
 }
 
 export interface ExclusionFilter {
@@ -120,6 +124,7 @@ export type RecipientExclusionScope =
 /** What is known about one recipient. Unchecked facts are false or null. */
 export interface RecipientExclusionFacts {
   readonly suppressed: boolean;
+  readonly repeatedBounce: boolean;
   readonly salesforceEmailOptOut: boolean;
   readonly newsletterSuppression: NewsletterSuppressionKind | null;
   readonly allOptOut: boolean;
@@ -139,6 +144,10 @@ export function decideRecipientExclusion(
 ): ExcludedMember["reason"] | null {
   if (facts.suppressed) {
     return "suppressed";
+  }
+  // Every email scope, lists included: the address doesn't take mail now.
+  if (facts.repeatedBounce) {
+    return "bounced_repeatedly";
   }
   if (facts.salesforceEmailOptOut) {
     return "opted_out_salesforce";
@@ -214,6 +223,7 @@ function resolveScope(run: CampaignRunRecord): RecipientExclusionScope {
 }
 
 interface EmailSets {
+  readonly repeatedBounces: ReadonlySet<string>;
   readonly salesforceOptedOut: ReadonlySet<string>;
   readonly allOptedOut: ReadonlySet<string>;
   readonly newsletterOptedOut: ReadonlySet<string>;
@@ -225,6 +235,7 @@ interface EmailSets {
 }
 
 const NO_EMAIL_SETS: EmailSets = {
+  repeatedBounces: EMPTY,
   salesforceOptedOut: EMPTY,
   allOptedOut: EMPTY,
   newsletterOptedOut: EMPTY,
@@ -241,6 +252,7 @@ async function loadEmailSets(
   run: CampaignRunRecord,
   scope: RecipientExclusionScope,
   at: Date,
+  loadRepeatedBounces: (at: Date) => Promise<ReadonlySet<string>>,
 ): Promise<EmailSets> {
   if (run.launchType === "sms") {
     return NO_EMAIL_SETS;
@@ -250,6 +262,7 @@ async function loadEmailSets(
     scope.type === "list" || scope.honoursNewsletterSuppressions;
 
   const [
+    repeatedBounces,
     salesforceOptedOut,
     contactAllOptedOut,
     salesforceAllOptedOut,
@@ -258,6 +271,7 @@ async function loadEmailSets(
     listOptedOut,
     newsletterSuppressionRows,
   ] = await Promise.all([
+    loadRepeatedBounces(at),
     repositories.salesforceEmailOptOuts.listOptedOutEmails(),
     repositories.contactConsent.listOptedOutEmails("all", at),
     repositories.salesforceEmailOptOuts.listUnsubscribedFromAllEmails(),
@@ -288,6 +302,7 @@ async function loadEmailSets(
   }
 
   return {
+    repeatedBounces: normalizeSet(repeatedBounces),
     salesforceOptedOut: normalizeSet(salesforceOptedOut),
     allOptedOut: new Set(
       [...contactAllOptedOut, ...salesforceAllOptedOut, ...ledgerAllOptedOut].map(
@@ -336,6 +351,7 @@ async function gatherFacts(
 
   return {
     suppressed,
+    repeatedBounce: sets.repeatedBounces.has(email),
     salesforceEmailOptOut: sets.salesforceOptedOut.has(email),
     newsletterSuppression: sets.newsletterSuppressionByEmail.get(email) ?? null,
     allOptOut: sets.allOptedOut.has(email) || contactAllOptOut,
@@ -345,9 +361,41 @@ async function gatherFacts(
   };
 }
 
+/**
+ * How long one load of the repeated-bounce set is reused. The send loop asks
+ * the filter about one recipient at a time (about 34,000 for the newsletter),
+ * and the set changes only when a bounce arrives, so it is loaded a few times
+ * per send instead of once per recipient.
+ */
+export const REPEATED_BOUNCE_SET_REUSE_MS = 10 * 60 * 1000;
+
 export function createExclusionFilter(deps: {
   repositories: ExclusionFilterRepositories;
 }): ExclusionFilter {
+  let repeatedBounceCache: {
+    readonly loadedFor: number;
+    readonly emails: Promise<ReadonlySet<string>>;
+  } | null = null;
+
+  const loadRepeatedBounces = (at: Date): Promise<ReadonlySet<string>> => {
+    const time = at.getTime();
+    if (
+      repeatedBounceCache !== null &&
+      Math.abs(time - repeatedBounceCache.loadedFor) < REPEATED_BOUNCE_SET_REUSE_MS
+    ) {
+      return repeatedBounceCache.emails;
+    }
+    const emails = deps.repositories.repeatedBounces.listEmails(at);
+    repeatedBounceCache = { loadedFor: time, emails };
+    // A failed load must not be reused.
+    emails.catch(() => {
+      if (repeatedBounceCache?.emails === emails) {
+        repeatedBounceCache = null;
+      }
+    });
+    return emails;
+  };
+
   return {
     async applyExclusions(members, runId, at) {
       const run = await deps.repositories.campaignRuns.findById(runId);
@@ -356,7 +404,13 @@ export function createExclusionFilter(deps: {
       }
 
       const scope = resolveScope(run);
-      const sets = await loadEmailSets(deps.repositories, run, scope, at);
+      const sets = await loadEmailSets(
+        deps.repositories,
+        run,
+        scope,
+        at,
+        loadRepeatedBounces,
+      );
 
       const eligible: AudienceMember[] = [];
       const excluded: ExcludedMember[] = [];
