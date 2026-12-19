@@ -304,16 +304,96 @@ export function normalizeGmailSubject(
   }
 }
 
+/**
+ * Reads a mail header by name. Header names are case-insensitive (RFC 5322)
+ * and Gmail keeps the sender's casing: Gmail's own SMTP writes `Message-Id`,
+ * Outlook writes `auto-submitted`. Tries the exact name first, then any
+ * casing.
+ */
+export function readGmailHeader(
+  headers: Readonly<Record<string, string>>,
+  name: string,
+): string | undefined {
+  const exact = headers[name];
+
+  if (exact !== undefined) {
+    return exact;
+  }
+
+  const wanted = name.toLowerCase();
+
+  for (const [headerName, value] of Object.entries(headers)) {
+    if (headerName.toLowerCase() === wanted) {
+      return value;
+    }
+  }
+
+  return undefined;
+}
+
+const AUTO_REPLY_SUBJECT_PATTERN =
+  /^(?:automatic reply|auto[- ]?reply|autoreply|auto[- ]?response|out of (?:the )?office(?: auto[- ]?reply| reply)?)\s*:/iu;
+
+/**
+ * True when a message is an automatic reply (out-of-office, vacation
+ * responder, "thanks for reaching out"), not something a person wrote.
+ *
+ * Headers first (RFC 3834 `Auto-Submitted` other than `no`, the common
+ * `X-Autoreply` / `X-Autorespond`, `Precedence: auto_reply`), then a
+ * conservative subject fallback that only matches a leading
+ * "Automatic reply:" / "Auto-reply:" / "Out of Office:" style prefix.
+ */
+export function isGmailAutoReply(input: {
+  readonly headers: Readonly<Record<string, string>>;
+  readonly subject: string | null;
+}): boolean {
+  const autoSubmitted = readGmailHeader(input.headers, "Auto-Submitted")
+    ?.trim()
+    .toLowerCase();
+
+  if (
+    autoSubmitted !== undefined &&
+    autoSubmitted.length > 0 &&
+    !autoSubmitted.startsWith("no")
+  ) {
+    return true;
+  }
+
+  for (const name of ["X-Autoreply", "X-Autorespond"]) {
+    const value = readGmailHeader(input.headers, name)?.trim().toLowerCase();
+
+    if (value !== undefined && value.length > 0 && value !== "no") {
+      return true;
+    }
+  }
+
+  const precedence = readGmailHeader(input.headers, "Precedence")
+    ?.trim()
+    .toLowerCase();
+
+  if (precedence === "auto_reply" || precedence === "auto-reply") {
+    return true;
+  }
+
+  return (
+    input.subject !== null && AUTO_REPLY_SUBJECT_PATTERN.test(input.subject.trim())
+  );
+}
+
 export function buildGmailMessageRecord(
   input: GmailProviderCloseMessageInput,
 ): GmailRecord {
-  const fromHeader = normalizeHeaderValue(input.headers.From);
-  const toHeader = normalizeHeaderValue(input.headers.To);
-  const ccHeader = normalizeHeaderValue(input.headers.Cc);
-  const fromEmails = parseHeaderEmailList(input.headers.From);
-  const toEmails = parseHeaderEmailList(input.headers.To);
-  const ccEmails = parseHeaderEmailList(input.headers.Cc);
-  const bccEmails = parseHeaderEmailList(input.headers.Bcc);
+  const rawFrom = readGmailHeader(input.headers, "From");
+  const rawTo = readGmailHeader(input.headers, "To");
+  const rawCc = readGmailHeader(input.headers, "Cc");
+  const rawBcc = readGmailHeader(input.headers, "Bcc");
+  const fromHeader = normalizeHeaderValue(rawFrom);
+  const toHeader = normalizeHeaderValue(rawTo);
+  const ccHeader = normalizeHeaderValue(rawCc);
+  const fromEmails = parseHeaderEmailList(rawFrom);
+  const toEmails = parseHeaderEmailList(rawTo);
+  const ccEmails = parseHeaderEmailList(rawCc);
+  const bccEmails = parseHeaderEmailList(rawBcc);
   const internalAddresses = new Set(
     uniqueEmails(input.internalAddresses).map((value) => value.toLowerCase()),
   );
@@ -434,10 +514,17 @@ export function buildGmailMessageRecord(
     input.labelIds === undefined || input.labelIds === null
       ? null
       : uniqueLabelIds(input.labelIds);
-  const rfc822MessageId = input.headers["Message-ID"]?.trim() ?? null;
-  const subject = normalizeGmailSubject(input.headers.Subject);
+  const rawMessageId = readGmailHeader(input.headers, "Message-ID")?.trim();
+  const rfc822MessageId =
+    rawMessageId === undefined || rawMessageId.length === 0
+      ? null
+      : rawMessageId;
+  const subject = normalizeGmailSubject(readGmailHeader(input.headers, "Subject"));
+  const isAutoReply =
+    direction === "inbound" &&
+    isGmailAutoReply({ headers: input.headers, subject });
   const occurredAt =
-    toSafeIsoTimestamp(input.headers.Date) ??
+    toSafeIsoTimestamp(readGmailHeader(input.headers, "Date")) ??
     toSafeIsoTimestamp(input.internalDate ?? undefined) ??
     input.receivedAt;
   const snippetClean = input.snippetClean?.trim() ?? input.snippet.trim();
@@ -463,6 +550,7 @@ export function buildGmailMessageRecord(
     bodyTextPreview,
     bodyKind: input.bodyKind ?? "plaintext",
     dsnOriginalMessageId: input.dsnOriginalMessageId ?? null,
+    isAutoReply,
     threadId: input.threadId,
     rfc822MessageId,
     capturedMailbox: input.capturedMailbox,

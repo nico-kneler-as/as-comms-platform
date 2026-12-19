@@ -125,6 +125,9 @@ export const oneToOneEmailTimelineItemSchema = timelineItemBaseSchema.extend({
   threadId: nullableStringSchema,
   rfc822MessageId: nullableStringSchema.optional(),
   inReplyToRfc822: nullableStringSchema.optional(),
+  // Inbound automatic reply (out-of-office and similar). Shown with a marker;
+  // it never counts as a volunteer reply (D-068).
+  isAutoReply: z.boolean().optional(),
   sendStatus: z
     .enum(["pending", "confirmed", "failed", "orphaned"])
     .nullable()

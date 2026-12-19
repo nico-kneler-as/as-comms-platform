@@ -49,6 +49,10 @@ export const gmailMessageRecordSchema = z.object({
     .nullable()
     .optional(),
   dsnOriginalMessageId: z.string().nullable().default(null),
+  // Automatic reply (out-of-office and similar), detected at capture from
+  // Auto-Submitted / X-Autoreply / Precedence headers or the subject prefix.
+  // Mapped to messageKind "auto": on the timeline, never a volunteer reply.
+  isAutoReply: z.boolean().default(false),
   threadId: nullableStringSchema.default(null),
   rfc822MessageId: nullableStringSchema.default(null),
   capturedMailbox: nullableStringSchema.default(null),
@@ -186,7 +190,10 @@ function mapGmailMessageRecord(
     },
     supportingSources: buildSupportingSourceReferences(record.supportingRecords),
     communicationClassification: {
-      messageKind: "one_to_one",
+      messageKind:
+        record.isAutoReply && record.direction === "inbound"
+          ? "auto"
+          : "one_to_one",
       sourceRecordType: providerRecordType,
       sourceRecordId: providerRecordId,
       campaignRef: null,

@@ -1,6 +1,7 @@
 import {
   buildGmailMessageRecord,
   normalizeGmailSubject,
+  readGmailHeader,
   sha256Text,
   toSafeIsoTimestamp,
   type GmailProviderCloseMessageInput
@@ -144,19 +145,19 @@ function buildSnippet(cleanBodyPreview: string, subject: string | undefined): st
 }
 
 function buildThreadId(headers: Readonly<Record<string, string>>): string | null {
-  const explicitThreadId = headers["X-GM-THRID"]?.trim() ?? null;
+  const explicitThreadId = readGmailHeader(headers, "X-GM-THRID")?.trim() ?? null;
 
   if (explicitThreadId !== null && explicitThreadId.length > 0) {
     return explicitThreadId;
   }
 
-  const references = headers.References?.trim() ?? null;
+  const references = readGmailHeader(headers, "References")?.trim() ?? null;
 
   if (references !== null && references.length > 0) {
     return references;
   }
 
-  const inReplyTo = headers["In-Reply-To"]?.trim() ?? null;
+  const inReplyTo = readGmailHeader(headers, "In-Reply-To")?.trim() ?? null;
   return inReplyTo !== null && inReplyTo.length > 0 ? inReplyTo : null;
 }
 
@@ -239,10 +240,15 @@ export async function importGmailMboxRecords(
     parsedInput.limit === null ? messages : messages.slice(0, parsedInput.limit);
 
   return Promise.all(selectedMessages.map(async (message) => {
-    const rfc822MessageId = message.headers["Message-ID"]?.trim() ?? null;
+    const rfc822MessageId =
+      readGmailHeader(message.headers, "Message-ID")?.trim() ?? null;
+    // The record id is the message's identity in source evidence, so it keeps
+    // the exact-case `Message-ID` read it was first built with: switching a
+    // `Message-Id` message to a message-id hash would give a re-import a new
+    // id and a duplicate timeline entry. Only the record id keeps this read.
     const preferredRecordId = buildMboxRecordId({
       rawMessage: message.rawMessage,
-      rfc822MessageId
+      rfc822MessageId: message.headers["Message-ID"]?.trim() ?? null
     });
     const payloadRef = `mbox://${encodeURIComponent(parsedInput.mboxPath)}#message=${String(
       message.index + 1
@@ -268,14 +274,18 @@ export async function importGmailMboxRecords(
         payloadRef
       })) ?? preferredRecordId;
     const internalDate =
-      toSafeIsoTimestamp(message.headers.Date) ?? parsedInput.receivedAt;
+      toSafeIsoTimestamp(readGmailHeader(message.headers, "Date")) ??
+      parsedInput.receivedAt;
     const extractedBody = await extractGmailBodyPreviewFromMimeMessageResult({
       rawMessage: message.rawMessage,
       fallbackBodyText: message.bodyText,
       messageIdentifier: payloadRef
     });
     const bodyTextPreview = extractedBody.bodyTextPreview;
-    const snippetClean = buildSnippet(bodyTextPreview, message.headers.Subject);
+    const snippetClean = buildSnippet(
+      bodyTextPreview,
+      readGmailHeader(message.headers, "Subject")
+    );
     const recordInput: GmailProviderCloseMessageInput = {
       recordId,
       threadId: buildThreadId(message.headers),

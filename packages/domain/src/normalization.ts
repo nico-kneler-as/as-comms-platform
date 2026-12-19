@@ -519,6 +519,18 @@ function isInboundEvent(eventType: CanonicalEventRecord["eventType"]): boolean {
   );
 }
 
+/**
+ * Inbound that a person wrote. Automatic replies (out-of-office and similar,
+ * provenance `messageKind = "auto"`) stay on the timeline but, like automated
+ * sends under D-063, never move `lastInboundAt` or flip a row to `New` (D-068).
+ * A missing legacy message kind remains human.
+ */
+function isHumanInboundProjectionEvent(event: CanonicalEventRecord): boolean {
+  return (
+    isInboundEvent(event.eventType) && event.provenance.messageKind !== "auto"
+  );
+}
+
 function isHumanOutboundProjectionEvent(event: CanonicalEventRecord): boolean {
   return (
     (event.eventType === "communication.email.outbound" ||
@@ -669,7 +681,7 @@ export function reduceInboxProjection(input: {
   }
 
   const existing = input.existing;
-  const incomingIsInbound = isInboundEvent(input.canonicalEvent.eventType);
+  const incomingIsInbound = isHumanInboundProjectionEvent(input.canonicalEvent);
   const incomingIsHumanOutbound = isHumanOutboundProjectionEvent(
     input.canonicalEvent,
   );
@@ -1372,6 +1384,34 @@ function findCanonicalEventForSourceEvidence(
   );
 }
 
+/**
+ * A re-captured message whose source evidence already owns a canonical event,
+ * but whose canonical idempotency key came out different this time. The key
+ * embeds the cross-provider collapse key (`rfc822:<Message-ID>`), so it moves
+ * when capture starts reading a header it used to miss (2026-12-19: Gmail's
+ * `Message-Id` casing), or after any other mapper change. Without this check
+ * the re-capture would insert a second event for the same message. The
+ * existing event is kept; it is never replaced or deleted.
+ */
+async function findEventWithDriftedIdempotencyKey(
+  persistence: Stage1PersistenceService,
+  input: {
+    readonly sourceEvidenceId: string;
+    readonly eventType: CanonicalEventRecord["eventType"];
+    readonly idempotencyKey: string;
+  },
+): Promise<CanonicalEventRecord | null> {
+  const existing =
+    await persistence.repositories.canonicalEvents.findBySourceEvidenceId(
+      input.sourceEvidenceId,
+      input.eventType,
+    );
+
+  return existing !== null && existing.idempotencyKey !== input.idempotencyKey
+    ? existing
+    : null;
+}
+
 function compareDuplicateCandidateEvents(
   left: CanonicalEventRecord,
   right: CanonicalEventRecord,
@@ -1907,7 +1947,7 @@ export async function rebuildInboxProjectionForContact(
   let lastActivityAt: string | null = null;
 
   for (const event of qualifyingEvents) {
-    if (isInboundEvent(event.eventType)) {
+    if (isHumanInboundProjectionEvent(event)) {
       lastInboundAt = newestTimestamp(lastInboundAt, event.occurredAt);
     }
 
@@ -1951,7 +1991,7 @@ export async function rebuildInboxProjectionForContact(
       : latestOutboundIsInThreadReply && existing?.bucket === "New"
         ? "Opened"
         : (existing?.bucket ??
-          (isInboundEvent(latestEvent.eventType) ? "New" : "Opened")),
+          (isHumanInboundProjectionEvent(latestEvent) ? "New" : "Opened")),
     needsFollowUp: existing?.needsFollowUp ?? false,
     hasUnresolved: await contactHasUnresolved(persistence, contactId),
     lastInboundAt,
@@ -3611,12 +3651,19 @@ export function createStage1NormalizationService(
         return contactEvents;
       };
       const alreadyMergedEvent =
-        sourceEvidenceResult.outcome === "duplicate"
+        (sourceEvidenceResult.outcome === "duplicate"
           ? findCanonicalEventForSourceEvidence(
               await getContactEvents(),
               sourceEvidenceResult.record.id,
             )
-          : null;
+          : null) ??
+        (sourceEvidenceResult.outcome === "inserted"
+          ? null
+          : await findEventWithDriftedIdempotencyKey(persistence, {
+              sourceEvidenceId: sourceEvidenceResult.record.id,
+              eventType: parsed.canonicalEvent.eventType,
+              idempotencyKey: parsed.canonicalEvent.idempotencyKey,
+            }));
 
       if (alreadyMergedEvent !== null) {
         const persistedEvent =
