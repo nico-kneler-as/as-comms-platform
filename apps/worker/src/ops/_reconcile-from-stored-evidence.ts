@@ -18,12 +18,14 @@ import type {
   SalesforceEventContextRecord,
   SourceEvidenceRecord
 } from "@as-comms/contracts";
-import type { Stage1RepositoryBundle } from "@as-comms/domain";
+import {
+  isAdventureScientistsDomainEmail,
+  type Stage1RepositoryBundle
+} from "@as-comms/domain";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const SALESFORCE_CONTACT_ID_PATTERN = /^003[\w-]+$/u;
 const NORMALIZED_PHONE_PATTERN = /^\+[1-9]\d{6,}$/u;
-const ADVENTURE_SCIENTISTS_DOMAIN = "@adventurescientists.org";
 
 function encodeIdPart(value: string): string {
   return encodeURIComponent(value);
@@ -72,7 +74,7 @@ function uniqueStrings(values: readonly string[]): string[] {
 function isAdventureScientistsEmail(value: string): boolean {
   return (
     EMAIL_PATTERN.test(value) &&
-    value.toLowerCase().endsWith(ADVENTURE_SCIENTISTS_DOMAIN)
+    isAdventureScientistsDomainEmail(value)
   );
 }
 

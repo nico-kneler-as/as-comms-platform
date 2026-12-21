@@ -29,6 +29,10 @@
     "./signature-template": {
       "types": "./src/signature-template.ts",
       "default": "./dist/signature-template.js"
+    },
+    "./staff-address": {
+      "types": "./src/staff-address.ts",
+      "default": "./dist/staff-address.js"
     }
   },
   "files": [

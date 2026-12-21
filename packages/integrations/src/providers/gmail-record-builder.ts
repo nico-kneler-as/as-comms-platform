@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import libmime from "libmime";
 
+import { classifyEmailAddress } from "@as-comms/domain";
+
 import { gmailMessageRecordSchema, type GmailRecord } from "./gmail.js";
 import type {
   GmailAttachmentMetadata,
@@ -35,8 +37,6 @@ export interface GmailProviderCloseMessageInput {
   readonly projectInboxAliasOverride?: string | null;
   readonly treatCapturedMailboxAsProjectInbox?: boolean;
 }
-
-const ADVENTURE_SCIENTISTS_DOMAIN = "@adventurescientists.org";
 
 function normalizeEmail(value: string | null | undefined): string | null {
   if (typeof value !== "string") {
@@ -82,12 +82,9 @@ function isInternalEmail(
   email: string,
   internalAddresses: ReadonlySet<string>,
 ): boolean {
-  const normalized = email.toLowerCase();
-
-  return (
-    internalAddresses.has(normalized) ||
-    normalized.endsWith(ADVENTURE_SCIENTISTS_DOMAIN)
-  );
+  // D-067: project addresses (aliases, mailbox, configured internal) and staff
+  // addresses on the AS domain are both internal; only external is not.
+  return classifyEmailAddress(email, internalAddresses) !== "external";
 }
 
 function hasEmail(values: readonly string[], value: string | null): boolean {
