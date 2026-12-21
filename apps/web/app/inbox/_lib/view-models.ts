@@ -309,6 +309,15 @@ export interface InboxTimelineEntryViewModel {
    * "Automatic reply" marker; it never counts as a volunteer reply (D-068).
    */
   readonly isAutoReply?: boolean;
+  /**
+   * D-067: who sent a 1:1 email. "project" = a project alias or the captured
+   * mailbox (an operator reply), "staff" = a colleague's own
+   * @adventurescientists.org address (left bubble, "AS team" label, never a
+   * reply), "external" = anyone else. Absent for non-email entries.
+   */
+  readonly senderRole?: "project" | "staff" | "external";
+  /** Staff-sent with no external participant: shows an "Internal" marker. */
+  readonly isInternal?: boolean;
   readonly sendStatus: InboxTimelineEntrySendStatus;
   readonly failedReason: string | null;
   readonly failedDetail: string | null;

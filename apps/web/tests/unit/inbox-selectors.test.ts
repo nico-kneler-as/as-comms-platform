@@ -1670,7 +1670,7 @@ describe("real inbox selectors", () => {
     );
   });
 
-  it("renders third-party Gmail outbound body and sender identity instead of a generic event label", async () => {
+  it("renders a colleague's Gmail send as an AS team message with its body, not a generic event label (D-067)", async () => {
     if (runtime === null) {
       throw new Error("Expected inbox test runtime");
     }
@@ -1709,9 +1709,13 @@ describe("real inbox selectors", () => {
     const detail = await getInboxDetail("contact:darrel-robertson");
     const entry = detail?.timeline.at(-1);
 
+    // D-067: a staff address is a colleague writing, never an operator
+    // reply, so it reads on the left with an "AS team" label.
     expect(entry).toMatchObject({
-      kind: "outbound-email",
-      actorLabel: "Scotty Stalp",
+      kind: "inbound-email",
+      sideOfBubble: "left",
+      senderRole: "staff",
+      actorLabel: "AS team · Scotty",
       subject: "Adventure Scientists follow-up",
       body: "Hi Darrel, looping back with the details we discussed.",
       fromHeader: "Scotty Stalp <scotty@adventurescientists.org>",
@@ -4560,6 +4564,9 @@ describe("real inbox selectors", () => {
       toHeader: "Shaina Dotson <shaina.dotson@gmail.com>",
       ccHeader:
         "Ricky Jones <ricky@adventurescientists.org>, Samantha Doe <samantha@adventurescientists.org>",
+      // The project inbox the send was captured under; it marks pnwbio@ as
+      // a project address rather than a colleague's own (D-067).
+      projectInboxAlias: "pnwbio@adventurescientists.org",
     });
     await seedInboxProjection(runtime.context, {
       contactId: "contact:shaina-participants",
@@ -4689,7 +4696,7 @@ describe("real inbox selectors", () => {
     );
   });
 
-  it("uses the Gmail From header as the actor label for copied team email", async () => {
+  it("labels copied team email as AS team with the sender's first name (D-067)", async () => {
     if (runtime === null) {
       throw new Error("Expected inbox test runtime");
     }
@@ -4730,8 +4737,9 @@ describe("real inbox selectors", () => {
     const latestEntry = detail?.timeline.at(-1);
 
     expect(latestEntry).toMatchObject({
-      kind: "outbound-email",
-      actorLabel: "Ricky Jones",
+      kind: "inbound-email",
+      sideOfBubble: "left",
+      actorLabel: "AS team · Ricky",
       fromHeader: "Ricky Jones <ricky@adventurescientists.org>",
       toHeader: "Shaina Dotson <shaina.dotson@gmail.com>",
       ccHeader: "PNW Forest Biodiversity <pnwbio@adventurescientists.org>",
@@ -5082,6 +5090,172 @@ describe("real inbox selectors", () => {
     expect(smsDetail?.timeline.at(-1)).toMatchObject({
       kind: "outbound-sms",
       sideOfBubble: undefined,
+    });
+  });
+
+  it("marks staff-sent email as AS team on the left and internal mail as Internal (D-067)", async () => {
+    if (runtime === null) {
+      throw new Error("Expected inbox test runtime");
+    }
+
+    await runtime.context.repositories.projectDimensions.upsert({
+      projectId: "project:d067",
+      projectName: "D-067 Project",
+      projectAlias: "D-067 Project",
+      source: "salesforce",
+      isActive: true,
+    });
+    await runtime.context.settings.aliases.create({
+      id: "alias:d067",
+      alias: "pnwbio@adventurescientists.org",
+      signature: "",
+      projectId: "project:d067",
+      createdAt: new Date("2026-04-01T00:00:00.000Z"),
+      updatedAt: new Date("2026-04-01T00:00:00.000Z"),
+      createdBy: null,
+      updatedBy: null,
+    });
+
+    const cases = [
+      {
+        // Volunteer page: a colleague writes to the volunteer from their
+        // own address. Captured as outbound, but it is not a reply.
+        contactId: "contact:d067-staff-to-volunteer",
+        primaryEmail: "maya.volunteer@example.org",
+        direction: "outbound" as const,
+        fromHeader: "Lila Sadler <lila@adventurescientists.org>",
+        toHeader: "Maya <maya.volunteer@example.org>",
+        ccHeader: null,
+        expected: {
+          kind: "inbound-email",
+          sideOfBubble: "left",
+          actorLabel: "AS team · Lila",
+          senderRole: "staff",
+        },
+        internal: false,
+      },
+      {
+        // Volunteer page: two colleagues talk with the volunteer cc'd.
+        contactId: "contact:d067-volunteer-cc",
+        primaryEmail: "ravi.volunteer@example.org",
+        direction: "inbound" as const,
+        fromHeader: "\"Sadler, Lila\" <lila@adventurescientists.org>",
+        toHeader: "Chrissy <chrissy@adventurescientists.org>",
+        ccHeader: "Ravi <ravi.volunteer@example.org>",
+        expected: {
+          kind: "inbound-email",
+          sideOfBubble: "left",
+          actorLabel: "AS team · Lila",
+          senderRole: "staff",
+        },
+        internal: false,
+      },
+      {
+        // Staff page: colleague to colleague, no outside participant.
+        contactId: "contact:d067-staff-page",
+        primaryEmail: "chrissy@adventurescientists.org",
+        direction: "inbound" as const,
+        fromHeader: "Lila Sadler <lila@adventurescientists.org>",
+        toHeader: "Chrissy <chrissy@adventurescientists.org>",
+        ccHeader: "PNW Bio <pnwbio@adventurescientists.org>",
+        expected: {
+          kind: "inbound-email",
+          sideOfBubble: "left",
+          actorLabel: "AS team · Lila",
+          senderRole: "staff",
+          isInternal: true,
+        },
+        internal: true,
+      },
+      {
+        // A project alias is an operator reply: right side, no AS team.
+        contactId: "contact:d067-alias-sender",
+        primaryEmail: "noor.volunteer@example.org",
+        direction: "outbound" as const,
+        fromHeader: "PNW Bio <pnwbio@adventurescientists.org>",
+        toHeader: "Noor <noor.volunteer@example.org>",
+        ccHeader: null,
+        expected: {
+          kind: "outbound-email",
+          sideOfBubble: "right",
+          senderRole: "project",
+        },
+        internal: false,
+      },
+      {
+        // A staff member's personal Gmail is an outside sender.
+        contactId: "contact:d067-personal-gmail",
+        primaryEmail: "lila.personal@gmail.com",
+        direction: "inbound" as const,
+        fromHeader: "Lila Sadler <lila.personal@gmail.com>",
+        toHeader: "PNW Bio <pnwbio@adventurescientists.org>",
+        ccHeader: null,
+        expected: {
+          kind: "inbound-email",
+          sideOfBubble: "left",
+          senderRole: "external",
+        },
+        internal: false,
+      },
+    ] as const;
+
+    for (const entry of cases) {
+      await seedInboxContact(runtime.context, {
+        contactId: entry.contactId,
+        salesforceContactId: null,
+        displayName: entry.contactId,
+        primaryEmail: entry.primaryEmail,
+        primaryPhone: null,
+      });
+      const latest = await seedInboxEmailEvent(runtime.context, {
+        id: `${entry.contactId}-latest`,
+        contactId: entry.contactId,
+        occurredAt: "2026-05-01T12:00:00.000Z",
+        direction: entry.direction,
+        subject: "Field kit",
+        snippet: "Field kit body.",
+        bodyTextPreview: "Field kit body.",
+        fromHeader: entry.fromHeader,
+        toHeader: entry.toHeader,
+        ccHeader: entry.ccHeader,
+      });
+      await seedInboxProjection(runtime.context, {
+        contactId: entry.contactId,
+        bucket: entry.direction === "inbound" ? "New" : "Opened",
+        needsFollowUp: false,
+        hasUnresolved: false,
+        lastInboundAt:
+          entry.direction === "inbound" ? "2026-05-01T12:00:00.000Z" : null,
+        lastOutboundAt:
+          entry.direction === "outbound" ? "2026-05-01T12:00:00.000Z" : null,
+        lastActivityAt: "2026-05-01T12:00:00.000Z",
+        snippet: "Field kit body.",
+        lastCanonicalEventId: latest.canonicalEventId,
+        lastEventType:
+          entry.direction === "inbound"
+            ? "communication.email.inbound"
+            : "communication.email.outbound",
+      });
+    }
+
+    for (const entry of cases) {
+      const detail = await getInboxDetail(entry.contactId);
+      const last = detail?.timeline.at(-1);
+      expect(last, entry.contactId).toMatchObject(entry.expected);
+      expect(last?.isInternal === true, entry.contactId).toBe(entry.internal);
+      if (entry.expected.senderRole !== "staff") {
+        expect(last?.actorLabel.startsWith("AS team"), entry.contactId).toBe(
+          false,
+        );
+      }
+    }
+
+    const volunteerPage = await getInboxDetail(
+      "contact:d067-staff-to-volunteer",
+    );
+    const participantRows = volunteerPage?.timeline.at(-1)?.participantRows;
+    expect(participantRows?.find((row) => row.label === "To")).toMatchObject({
+      email: "maya.volunteer@example.org",
     });
   });
 
@@ -7921,7 +8095,7 @@ describe("real inbox selectors", () => {
     ]);
   });
 
-  it("renders project-inbox team copies as outbound-style unread attention", async () => {
+  it("renders project-inbox team copies as AS team unread attention (D-067)", async () => {
     if (runtime === null) {
       throw new Error("Expected inbox test runtime");
     }
@@ -7985,8 +8159,9 @@ describe("real inbox selectors", () => {
       isUnread: true,
     });
     expect(entry).toMatchObject({
-      kind: "outbound-email",
-      actorLabel: "Scotty",
+      kind: "inbound-email",
+      sideOfBubble: "left",
+      actorLabel: "AS team · Scotty",
       isUnread: true,
       headerProjectLabel: "PNW Biodiversity",
       participantRows: [

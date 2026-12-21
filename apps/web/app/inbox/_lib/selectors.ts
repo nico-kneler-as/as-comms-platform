@@ -22,6 +22,7 @@ import { ORG_TIMEZONE } from "@/app/_lib/org-timezone";
 import { AUTOMATED_EMAIL_TIMELINE_LABEL } from "@/src/lib/automated-email-send-presentation";
 
 import { INBOX_FILTERS } from "./filters";
+import { resolveStaffEmailMarkers } from "./staff-sender";
 import { formatRailEventDate, formatUtcRailEventDate } from "./format-date";
 import {
   isDateOnlyLifecycleItem,
@@ -2540,17 +2541,44 @@ function buildTimelineEntry(input: {
   const isLegacySalesforceEmail = isLegacySalesforceEmailWithoutMessageDetail(
     input.item,
   );
+  // D-067: a message sent from a staff address (not a project alias or the
+  // captured mailbox) is a colleague writing, never an operator reply. It
+  // always reads as an inbound bubble on the left, labelled "AS team".
+  const staffMarkers =
+    input.item.family === "one_to_one_email"
+      ? resolveStaffEmailMarkers({
+          fromHeader: input.item.fromHeader ?? null,
+          toHeader: input.item.toHeader ?? null,
+          ccHeader: input.item.ccHeader ?? null,
+          projectAddresses: new Set(
+            [
+              ...input.allProjectAliasesLower,
+              input.item.mailbox ?? null,
+              input.gmailMailboxAliasByCanonicalEventId.get(
+                input.item.canonicalEventId,
+              ) ?? null,
+            ]
+              .filter((value): value is string => value !== null)
+              .map((value) => value.trim().toLowerCase()),
+          ),
+          staffDisplayNameByEmail: input.contactDisplayNameByEmail,
+        })
+      : null;
+  const isStaffSentEmail = staffMarkers?.senderRole === "staff";
   const kind =
     input.item.family === "one_to_one_email" &&
     isLegacySalesforceEmail &&
-    visualEmailDirection !== "inbound"
+    visualEmailDirection !== "inbound" &&
+    !isStaffSentEmail
       ? "email-activity"
-      : input.item.family === "one_to_one_email" &&
-          visualEmailDirection !== null
-        ? visualEmailDirection === "inbound"
-          ? "inbound-email"
-          : "outbound-email"
-        : mapTimelineKind(input.item);
+      : input.item.family === "one_to_one_email" && isStaffSentEmail
+        ? "inbound-email"
+        : input.item.family === "one_to_one_email" &&
+            visualEmailDirection !== null
+          ? visualEmailDirection === "inbound"
+            ? "inbound-email"
+            : "outbound-email"
+          : mapTimelineKind(input.item);
   const subject =
     input.item.family === "one_to_one_email"
       ? (itemPreview?.subject ?? null)
@@ -2666,15 +2694,22 @@ function buildTimelineEntry(input: {
           projectLabelByAlias: input.projectLabelByAlias,
           operatorDisplayName: input.operatorDisplayName,
           headerProjectLabel,
-          visualDirection: visualEmailDirection ?? input.item.direction,
+          visualDirection: isStaffSentEmail
+            ? "inbound"
+            : (visualEmailDirection ?? input.item.direction),
+          isStaffSent: isStaffSentEmail,
           mailboxAlias:
+            !isStaffSentEmail &&
             (visualEmailDirection ?? input.item.direction) === "outbound"
               ? itemMailboxAlias
               : null,
         })
       : undefined;
   const sideOfBubble =
-    finalKind === "inbound-email" || finalKind === "outbound-email"
+    isStaffSentEmail &&
+    (finalKind === "inbound-email" || finalKind === "outbound-email")
+      ? "left"
+      : finalKind === "inbound-email" || finalKind === "outbound-email"
       ? resolveEmailBubbleSide({
           fromHeader:
             input.item.family === "one_to_one_email"
@@ -2698,13 +2733,21 @@ function buildTimelineEntry(input: {
         ? formatBubbleTimestamp(input.item.occurredAt, input.referenceNowIso)
         : formatRelativeTimestamp(input.item.occurredAt, input.referenceNowIso),
     ...(isDateOnlyLifecycleItem(input.item) ? { isDateOnly: true } : {}),
-    actorLabel: timelineActorLabel(
-      input.item,
-      input.contactDisplayName,
-      finalKind,
-      input.operatorDisplayName,
-      canonicalSenderDisplayName,
-    ),
+    actorLabel:
+      staffMarkers?.staffActorLabel ??
+      timelineActorLabel(
+        input.item,
+        input.contactDisplayName,
+        finalKind,
+        input.operatorDisplayName,
+        canonicalSenderDisplayName,
+      ),
+    ...(staffMarkers === null
+      ? {}
+      : {
+          senderRole: staffMarkers.senderRole,
+          ...(staffMarkers.isInternal ? { isInternal: true } : {}),
+        }),
     subject,
     body: renderableEmailBody,
     fullBody:
@@ -2731,7 +2774,7 @@ function buildTimelineEntry(input: {
       contactDisplayName: input.contactDisplayName,
       contactDisplayNameByEmail: input.contactDisplayNameByEmail,
       projectLabelByAlias: input.projectLabelByAlias,
-      visualDirection: visualEmailDirection,
+      visualDirection: isStaffSentEmail ? "inbound" : visualEmailDirection,
     }),
     sideOfBubble,
     ccHeader:
@@ -3076,6 +3119,11 @@ function buildParticipantRows(input: {
    * mailbox alias as a From signal there would flip volunteer replies.
    */
   readonly mailboxAlias: string | null;
+  /**
+   * D-067: sent from a staff address. The To row names the real recipient
+   * (the volunteer, or a colleague on internal mail) instead of the project.
+   */
+  readonly isStaffSent?: boolean;
 }): readonly InboxTimelineEntryParticipantRowViewModel[] {
   const fromEmail =
     participantHeaderEmail(input.item.fromHeader ?? null) ??
@@ -3168,7 +3216,21 @@ function buildParticipantRows(input: {
       : toEmail;
     rows.push({
       label: "To",
-      name: input.headerProjectLabel ?? "Adventure Scientists",
+      name:
+        input.isStaffSent === true
+          ? (resolveVolunteerParticipantName({
+              emailAddress: inboundToEmail,
+              headerDisplayName:
+                toHeaderDisplayName !== null &&
+                !isEmailLikeName(toHeaderDisplayName)
+                  ? toHeaderDisplayName
+                  : null,
+              contactDisplayNameByEmail: input.contactDisplayNameByEmail,
+              conversationContactDisplayName: "",
+            }) ??
+            input.headerProjectLabel ??
+            "Adventure Scientists")
+          : (input.headerProjectLabel ?? "Adventure Scientists"),
       email: inboundToEmail,
     });
   }

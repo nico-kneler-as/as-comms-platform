@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { SHADOW, TRANSITION, TYPE } from "@/app/_lib/design-tokens-v2";
 import { sanitizeComposerHtml } from "@/src/lib/html-sanitizer";
 
+import { INTERNAL_MARKER_LABEL } from "../_lib/staff-sender";
 import type { InboxTimelineEntryViewModel } from "../_lib/view-models";
 import { autolinkText } from "./_autolink";
 import { EmailParticipantHeader } from "./email-participant-header";
@@ -557,6 +558,12 @@ export function MessageBubble({
         {isEmail && entry.isAutoReply === true ? (
           <div className="mb-1.5">
             <InboxChip tone="neutral">Automatic reply</InboxChip>
+          </div>
+        ) : null}
+
+        {isEmail && entry.isInternal === true ? (
+          <div className="mb-1.5">
+            <InboxChip tone="neutral">{INTERNAL_MARKER_LABEL}</InboxChip>
           </div>
         ) : null}
 

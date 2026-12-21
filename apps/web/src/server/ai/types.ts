@@ -102,6 +102,11 @@ export const aiThreadContextEventSchema = z.object({
   summary: z.string(),
   body: z.string(),
   threadId: z.string().nullable(),
+  /**
+   * D-067: "AS team · <first name>" when a colleague sent this email from
+   * their own @adventurescientists.org address. Never the volunteer.
+   */
+  staffSenderLabel: z.string().nullable().optional(),
 });
 export type AiThreadContextEvent = z.infer<typeof aiThreadContextEventSchema>;
 
