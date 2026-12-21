@@ -74,7 +74,7 @@ Claude Code uses loopback redirect URIs of the form `http://localhost:<ephemeral
 - `get_contact_summary`
   Return one contact's profile context, memberships, and inbox rail summary.
 - `get_contact_timeline`
-  Return one contact's chronological inbox history without changing unread or read-audit state.
+  Return one contact's chronological inbox history without changing unread or read-audit state. Entries from a colleague carry `senderRole: "staff"` (`AS team · <name>`); entries from a contracted coordinator's `*-coordinator@` address carry `senderRole: "coordinator"` (`Coordinator · <name>`, D-070).
 - `get_inbox_queue`
   Return the current folder-filtered inbox queue with optional project filtering and pagination.
 - `get_workload_summary`

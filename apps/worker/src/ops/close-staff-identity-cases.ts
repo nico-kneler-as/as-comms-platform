@@ -60,6 +60,7 @@ import {
   createStage1NormalizationService,
   createStage1PersistenceService,
   isAdventureScientistsDomainEmail,
+  isAsTeamAddressRole,
   type Stage1RepositoryBundle
 } from "@as-comms/domain";
 
@@ -253,7 +254,7 @@ function createStaffClassifier(projectAddresses: ReadonlySet<string>) {
   return (email: string): boolean =>
     EMAIL_PATTERN.test(email) &&
     isAdventureScientistsDomainEmail(email) &&
-    classifyEmailAddress(email, projectAddresses) === "staff";
+    isAsTeamAddressRole(classifyEmailAddress(email, projectAddresses));
 }
 
 async function loadOpenCases(

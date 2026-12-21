@@ -1,14 +1,18 @@
 import {
   classifyEmailAddress,
+  isAsTeamAddressRole,
   type AddressRole,
 } from "@as-comms/domain/staff-address";
 
 /**
- * D-067 wording for staff mail. Pending Chrissy's brand review (PRD #807,
- * decision 5): change it here and every surface follows.
+ * D-067 / D-070 wording for staff and coordinator mail. Pending Chrissy's
+ * brand review (PRD #807, decision 5): change it here and every surface
+ * follows.
  */
 export const AS_TEAM_LABEL = "AS team";
 export const INTERNAL_MARKER_LABEL = "Internal";
+/** Contracted coordinators' role addresses (`*-coordinator@`, D-070). */
+export const COORDINATOR_LABEL = "Coordinator";
 
 const HEADER_EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu;
 
@@ -78,11 +82,42 @@ export function asTeamLabel(firstName: string | null): string {
   return firstName === null ? AS_TEAM_LABEL : `${AS_TEAM_LABEL} · ${firstName}`;
 }
 
+export function coordinatorLabel(firstName: string | null): string {
+  return firstName === null
+    ? COORDINATOR_LABEL
+    : `${COORDINATOR_LABEL} · ${firstName}`;
+}
+
+/**
+ * A coordinator's display name is sometimes the role ("CA Rural
+ * Coordinator"), whose first word is not a person's name.
+ */
+function personFirstName(
+  displayName: string | null | undefined,
+  senderRole: AddressRole,
+): string | null {
+  if (
+    senderRole === "coordinator" &&
+    typeof displayName === "string" &&
+    /\bcoordinator\b/iu.test(displayName)
+  ) {
+    return null;
+  }
+
+  return firstNameFromDisplayName(displayName);
+}
+
 export interface StaffEmailMarkers {
   readonly senderRole: AddressRole;
-  /** Staff-sent with no external participant on From/To/Cc (D-067 point 3). */
+  /**
+   * Staff- or coordinator-sent with no external participant on From/To/Cc
+   * (D-067 point 3).
+   */
   readonly isInternal: boolean;
-  /** "AS team · <first name>" for staff-sent mail, else null. */
+  /**
+   * "AS team · <first name>" for staff-sent mail, "Coordinator · <first
+   * name>" for coordinator-sent mail (D-070), else null.
+   */
   readonly staffActorLabel: string | null;
 }
 
@@ -111,7 +146,7 @@ export function resolveStaffEmailMarkers(input: {
       ? "external"
       : classifyEmailAddress(senderEmail, input.projectAddresses);
 
-  if (senderRole !== "staff" || senderEmail === null) {
+  if (!isAsTeamAddressRole(senderRole) || senderEmail === null) {
     return { senderRole, isInternal: false, staffActorLabel: null };
   }
 
@@ -126,14 +161,18 @@ export function resolveStaffEmailMarkers(input: {
       classifyEmailAddress(email, input.projectAddresses) === "external",
   );
   const firstName =
-    firstNameFromDisplayName(firstHeaderDisplayName(input.fromHeader)) ??
-    firstNameFromDisplayName(
+    personFirstName(firstHeaderDisplayName(input.fromHeader), senderRole) ??
+    personFirstName(
       input.staffDisplayNameByEmail?.get(senderEmail) ?? null,
+      senderRole,
     );
 
   return {
     senderRole,
     isInternal: !hasExternalParticipant,
-    staffActorLabel: asTeamLabel(firstName),
+    staffActorLabel:
+      senderRole === "coordinator"
+        ? coordinatorLabel(firstName)
+        : asTeamLabel(firstName),
   };
 }

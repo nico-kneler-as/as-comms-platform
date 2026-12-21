@@ -83,6 +83,7 @@ import type { Stage1PersistenceService } from "./persistence.js";
 import {
   classifyEmailAddress,
   isAdventureScientistsDomainEmail,
+  isAsTeamAddressRole,
 } from "./staff-address.js";
 
 type ContactLookupMap = ReadonlyMap<string, ContactRecord>;
@@ -136,9 +137,9 @@ async function isStaffAddressForIdentity(
     return false;
   }
 
-  return (
-    classifyEmailAddress(email, await staffContext.loadProjectAddresses()) ===
-    "staff"
+  // Coordinators' role addresses are not identity evidence either (D-070).
+  return isAsTeamAddressRole(
+    classifyEmailAddress(email, await staffContext.loadProjectAddresses()),
   );
 }
 

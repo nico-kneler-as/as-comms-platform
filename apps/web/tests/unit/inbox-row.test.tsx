@@ -284,6 +284,18 @@ describe("InboxRow unread dot", () => {
     }
   });
 
+  it("marks a coordinator's row Coordinator, not Internal (D-070)", () => {
+    const container = renderRow({
+      projectLabel: null,
+      volunteerStage: "non-volunteer",
+      primaryEmail: "WA-Rural-Coordinator@AdventureScientists.org",
+    });
+
+    expect(container.textContent).toContain("Coordinator");
+    expect(container.textContent).not.toContain("Internal");
+    expect(container.textContent).not.toContain("External");
+  });
+
   it("does not mark a volunteer's row Internal", () => {
     const container = renderRow({
       projectLabel: null,

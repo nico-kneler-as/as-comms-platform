@@ -565,6 +565,20 @@ These entries were recorded on `2026-04-05` from the current repo canon and the 
 - Why: Nico, 2026-12-21. The goal is bigger than moving one editor: Endurance becomes the volunteer-facing app and Houston the staff-facing one, both on one Adventure Scientists backend, with Salesforce eventually leaving the stack. Where email rules ("4 days after acceptance, if training isn't done") run depends on where that data lives, so moving only the copy now would be redone. Houston's editor was built for Salesforce flows and never went live (production 2026-12-19: 138 templates, 0 published, 0 active, 0 sends), and showing it next to Endurance's working editor only confuses staff. A strategy session for next year's work decides what replaces it.
 - Impact: web-only change behind one server environment variable, off by default; no schema change, no data deleted. Turning it back on is setting the variable to `true` on the web service.
 - Related refs: [decision-core.md](./decision-core.md) `D-069`, `D-057`, `D-062`; PRD [#806](https://github.com/nico-kneler-as/as-comms-platform/issues/806); PRD [#784](https://github.com/nico-kneler-as/as-comms-platform/issues/784); [../../apps/web/src/server/automated-email/editor-switch.ts](../../apps/web/src/server/automated-email/editor-switch.ts).
+### 2026-12-21 - Contracted coordinators get their own "Coordinator" label (D-070)
+
+- Status: `locked`; amends D-067 for coordinator role addresses.
+- Decision:
+  1. **Who is a coordinator.** An `@adventurescientists.org` address whose local part ends in `-coordinator` (for example `wa-rural-coordinator@`) is a coordinator, not staff. Project aliases and the monitored mailbox still win (D-049). For now the pattern is the whole rule: there is no Settings list, because coordinators on other programs do not use AS addresses in Houston.
+  2. **Identity.** Unchanged from D-067: a coordinator address is never evidence for a volunteer, and the role address stays its own contact. It is never merged into the person's own volunteer contact, because the role changes hands between seasons.
+  3. **Inbox row.** A coordinator contact's row shows a `Coordinator` marker instead of `Internal`. A volunteer row whose latest mail came from a coordinator starts its preview with `Coordinator · <first name>:` instead of `AS team · <first name>:`.
+  4. **Timeline.** A coordinator's mail on a volunteer timeline shows on the left, like AS team mail, labelled `Coordinator · <first name>`. When the From display name is the role itself ("CA Rural Coordinator"), the label is just `Coordinator`.
+  5. **AI drafts and the MCP connector.** A coordinator's message is described as from a coordinator who works with Adventure Scientists, not a staff colleague and not the volunteer.
+  6. **Queue.** No change: coordinator mail counts exactly as staff mail does under D-067.
+- Why: Nico, 2026-12-21. AS gives some contractors an AS address. They speak for AS to volunteers but are not staff, and operators need to tell the two apart. Production had six such addresses (rural and urban for WA, OR and CA): 68 inbound messages on their own contacts and 53 on 34 volunteer timelines, all labelled AS team. Four of these people also have a personal volunteer contact.
+- Impact: labels are computed when a page is read, so no data change is needed. The wording is pending Chrissy's brand review with D-067's.
+- Related refs: [decision-core.md](./decision-core.md) `D-070`, `D-067`, `D-049`; [../../packages/domain/src/staff-address.ts](../../packages/domain/src/staff-address.ts); [../../apps/web/app/inbox/_lib/staff-sender.ts](../../apps/web/app/inbox/_lib/staff-sender.ts).
+
 ### 2026-11-06 - Broadcast audiences filter by state of residence (D-065)
 
 - Status: `locked`

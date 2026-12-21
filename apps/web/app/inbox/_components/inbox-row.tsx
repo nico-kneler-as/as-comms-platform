@@ -4,9 +4,15 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useRef } from "react";
 
-import { isAdventureScientistsDomainEmail } from "@as-comms/domain/staff-address";
+import {
+  isAdventureScientistsDomainEmail,
+  isCoordinatorEmailAddress,
+} from "@as-comms/domain/staff-address";
 
-import { INTERNAL_MARKER_LABEL } from "../_lib/staff-sender";
+import {
+  COORDINATOR_LABEL,
+  INTERNAL_MARKER_LABEL,
+} from "../_lib/staff-sender";
 import type { InboxListItemViewModel } from "../_lib/view-models";
 import { InboxAvatar } from "./inbox-avatar";
 import { FlagIcon, MailIcon, PhoneIcon } from "./icons";
@@ -39,8 +45,13 @@ export function InboxRow({ item, isActive }: RowProps) {
   const isAdventuresScientistsContact =
     item.primaryEmail !== null &&
     isAdventureScientistsDomainEmail(item.primaryEmail);
+  // D-070: a contracted coordinator's role address is not staff.
+  const showCoordinatorBadge =
+    isAdventuresScientistsContact &&
+    isCoordinatorEmailAddress(item.primaryEmail);
   // D-067: every staff contact's row is internal, whatever its projects.
-  const showInternalBadge = isAdventuresScientistsContact;
+  const showInternalBadge =
+    isAdventuresScientistsContact && !showCoordinatorBadge;
   const showExternalBadge =
     isNonVolunteerWithoutProject && !isAdventuresScientistsContact;
   const queryString = searchParams.toString();
@@ -153,6 +164,11 @@ export function InboxRow({ item, isActive }: RowProps) {
                 {showInternalBadge ? (
                   <span className="inline-flex items-center rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
                     {INTERNAL_MARKER_LABEL}
+                  </span>
+                ) : null}
+                {showCoordinatorBadge ? (
+                  <span className="inline-flex items-center rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 ring-1 ring-inset ring-sky-200">
+                    {COORDINATOR_LABEL}
                   </span>
                 ) : null}
                 {showExternalBadge ? (

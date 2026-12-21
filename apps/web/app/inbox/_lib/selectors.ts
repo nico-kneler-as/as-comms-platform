@@ -23,7 +23,10 @@ import { AUTOMATED_EMAIL_TIMELINE_LABEL } from "@/src/lib/automated-email-send-p
 
 import { INBOX_FILTERS } from "./filters";
 import { resolveStaffEmailMarkers } from "./staff-sender";
-import { isAdventureScientistsDomainEmail } from "@as-comms/domain/staff-address";
+import {
+  isAdventureScientistsDomainEmail,
+  isAsTeamAddressRole,
+} from "@as-comms/domain/staff-address";
 import { formatRailEventDate, formatUtcRailEventDate } from "./format-date";
 import {
   isDateOnlyLifecycleItem,
@@ -2570,7 +2573,10 @@ function buildTimelineEntry(input: {
           staffDisplayNameByEmail: input.contactDisplayNameByEmail,
         })
       : null;
-  const isStaffSentEmail = staffMarkers?.senderRole === "staff";
+  // D-070: a coordinator's role address reads the same way, labelled
+  // "Coordinator" instead of "AS team".
+  const isStaffSentEmail =
+    staffMarkers !== null && isAsTeamAddressRole(staffMarkers.senderRole);
   const kind =
     input.item.family === "one_to_one_email" &&
     isLegacySalesforceEmail &&

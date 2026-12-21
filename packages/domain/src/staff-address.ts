@@ -4,6 +4,10 @@
  * - `project`: a project inbox alias (`project_aliases.alias`), the monitored
  *   mailbox, or another configured internal address. "The project speaking"
  *   (D-049). Checked first, so an alias on the AS domain is never staff.
+ * - `coordinator`: an AS-domain address whose local part ends in
+ *   `-coordinator` (for example `wa-rural-coordinator@`). Contracted
+ *   coordinators hold these role addresses: they represent AS but are not
+ *   staff, and the address changes hands between seasons (D-070).
  * - `staff`: any other address on the Adventure Scientists domain, including
  *   people who have left and role addresses such as info@ or admin@.
  * - `external`: everything else, including a staff member's personal Gmail.
@@ -16,9 +20,16 @@ export const STAFF_EMAIL_DOMAIN = "adventurescientists.org";
 /** `LIKE` pattern for SQL filters on lower-cased email columns. */
 export const STAFF_EMAIL_SQL_LIKE_PATTERN = `%@${STAFF_EMAIL_DOMAIN}`;
 
-export type AddressRole = "project" | "staff" | "external";
+export type AddressRole = "project" | "staff" | "coordinator" | "external";
+
+/**
+ * Staff and coordinators: people speaking for AS from their own AS address.
+ * Neither is identity evidence for a volunteer (D-067, D-070).
+ */
+export type AsTeamAddressRole = "staff" | "coordinator";
 
 const STAFF_EMAIL_SUFFIX = `@${STAFF_EMAIL_DOMAIN}`;
+const COORDINATOR_LOCAL_PART_SUFFIX = "-coordinator";
 const EMPTY_ADDRESS_SET: ReadonlySet<string> = new Set<string>();
 
 function normalizeAddress(email: string): string {
@@ -69,14 +80,40 @@ export function classifyEmailAddress(
     return "project";
   }
 
-  return normalized.endsWith(STAFF_EMAIL_SUFFIX) ? "staff" : "external";
+  if (!normalized.endsWith(STAFF_EMAIL_SUFFIX)) {
+    return "external";
+  }
+
+  const localPart = normalized.slice(0, -STAFF_EMAIL_SUFFIX.length);
+
+  return localPart.endsWith(COORDINATOR_LOCAL_PART_SUFFIX)
+    ? "coordinator"
+    : "staff";
 }
 
+export function isAsTeamAddressRole(
+  role: AddressRole,
+): role is AsTeamAddressRole {
+  return role === "staff" || role === "coordinator";
+}
+
+/**
+ * True for staff and coordinator addresses: the AS-domain addresses that are
+ * never identity evidence (D-067, D-070). Project aliases are excluded.
+ */
 export function isStaffEmailAddress(
   email: string,
   projectAddresses: ReadonlySet<string> = EMPTY_ADDRESS_SET,
 ): boolean {
-  return classifyEmailAddress(email, projectAddresses) === "staff";
+  return isAsTeamAddressRole(classifyEmailAddress(email, projectAddresses));
+}
+
+/** True for a contracted coordinator's role address (D-070). */
+export function isCoordinatorEmailAddress(
+  email: string,
+  projectAddresses: ReadonlySet<string> = EMPTY_ADDRESS_SET,
+): boolean {
+  return classifyEmailAddress(email, projectAddresses) === "coordinator";
 }
 
 /**
