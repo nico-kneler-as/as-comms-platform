@@ -23,6 +23,7 @@ import { AUTOMATED_EMAIL_TIMELINE_LABEL } from "@/src/lib/automated-email-send-p
 
 import { INBOX_FILTERS } from "./filters";
 import { resolveStaffEmailMarkers } from "./staff-sender";
+import { isAdventureScientistsDomainEmail } from "@as-comms/domain/staff-address";
 import { formatRailEventDate, formatUtcRailEventDate } from "./format-date";
 import {
   isDateOnlyLifecycleItem,
@@ -159,6 +160,11 @@ interface InboxListCacheRow {
   readonly latestMessagePreview: {
     readonly subject: string | null;
     readonly body: string;
+    /**
+     * D-067: "AS team · <first name>" when the row's latest message was
+     * sent from a colleague's own staff address, else null/absent.
+     */
+    readonly staffSenderLabel?: string | null;
   } | null;
   readonly lastInboundAlias: string | null;
   readonly lastNonAliasMessageAt: string | null;
@@ -3669,6 +3675,7 @@ async function loadLatestSubjectByCanonicalEventId(
       {
         readonly subject: string | null;
         readonly body: string;
+        readonly staffSenderLabel: string | null;
       }
     >
   >
@@ -3701,6 +3708,7 @@ async function loadLatestSubjectByCanonicalEventId(
     salesforceCommunicationDetails,
     simpleTextingMessageDetails,
     twilioSmsMessages,
+    projectAliases,
   ] = await Promise.all([
     runtime.repositories.gmailMessageDetails.listBySourceEvidenceIds(
       sourceEvidenceIds,
@@ -3716,6 +3724,7 @@ async function loadLatestSubjectByCanonicalEventId(
         runtime.repositories.smsMessages.findByTwilioSid(sid),
       ),
     ),
+    runtime.repositories.projectDimensions.listAllProjectAliases(),
   ]);
   const twilioSmsBodyBySid = new Map(
     twilioSmsMessages
@@ -3751,6 +3760,7 @@ async function loadLatestSubjectByCanonicalEventId(
           {
             subject: null,
             body: "",
+            staffSenderLabel: null,
           },
         ] as const;
       }
@@ -3786,10 +3796,39 @@ async function loadLatestSubjectByCanonicalEventId(
         {
           subject: resolvedPreview.subject,
           body: resolvedPreview.body,
+          staffSenderLabel:
+            event.channel === "email" && gmailDetail !== null
+              ? resolveStaffEmailMarkers({
+                  fromHeader: gmailDetail.fromHeader,
+                  fromEmails: gmailDetail.fromEmails,
+                  toHeader: gmailDetail.toHeader,
+                  ccHeader: gmailDetail.ccHeader,
+                  recipientEmails: [
+                    ...gmailDetail.toEmails,
+                    ...gmailDetail.ccEmails,
+                  ],
+                  projectAddresses: new Set(
+                    [
+                      ...projectAliases,
+                      gmailDetail.capturedMailbox,
+                      gmailDetail.projectInboxAlias,
+                    ]
+                      .filter((value): value is string => value !== null)
+                      .map((value) => value.trim().toLowerCase()),
+                  ),
+                }).staffActorLabel
+              : null,
         },
       ] as const;
     }),
   );
+}
+
+function withStaffSenderPrefix(
+  snippet: string,
+  staffSenderLabel: string | null,
+): string {
+  return staffSenderLabel === null ? snippet : `${staffSenderLabel}: ${snippet}`;
 }
 
 function orderForInboxFilter(
@@ -4845,10 +4884,16 @@ function toListItemViewModel(
       row.latestMessagePreview?.subject ?? null,
       preview.subject,
     ),
-    snippet:
+    snippet: withStaffSenderPrefix(
       toInboxRowSnippet(preview.body) ||
-      toInboxRowSnippet(row.inboxProjection.snippet) ||
-      fallbackLatestSubject(row.inboxProjection.lastEventType),
+        toInboxRowSnippet(row.inboxProjection.snippet) ||
+        fallbackLatestSubject(row.inboxProjection.lastEventType),
+      // D-067: a volunteer row whose latest message came from a colleague
+      // says so. Staff rows carry the "Internal" marker instead.
+      isAdventureScientistsDomainEmail(row.contact.primaryEmail ?? "")
+        ? null
+        : (row.latestMessagePreview?.staffSenderLabel ?? null),
+    ),
     latestChannel: mapChannel(row.inboxProjection.lastEventType),
     projectLabel: primaryProject?.projectName ?? null,
     projectSubLabel: primaryProject?.subProjectName ?? null,

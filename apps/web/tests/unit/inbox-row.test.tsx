@@ -260,4 +260,38 @@ describe("InboxRow unread dot", () => {
     expect(container.textContent).toContain("Spam");
     expect(container.textContent).not.toContain("External");
   });
+
+  it("marks every staff contact's row Internal, even with a project (D-067)", () => {
+    for (const overrides of [
+      {
+        projectLabel: null,
+        volunteerStage: "non-volunteer" as const,
+      },
+      {
+        projectLabel: "Beech & Butternut",
+        volunteerStage: "active" as const,
+      },
+    ]) {
+      const container = renderRow({
+        ...overrides,
+        primaryEmail: "Lila@AdventureScientists.org",
+      });
+
+      expect(container.textContent).toContain("Internal");
+      expect(container.textContent).not.toContain("External");
+      activeSession?.cleanup();
+      activeSession = null;
+    }
+  });
+
+  it("does not mark a volunteer's row Internal", () => {
+    const container = renderRow({
+      projectLabel: null,
+      volunteerStage: "non-volunteer",
+      primaryEmail: "alex@example.com",
+    });
+
+    expect(container.textContent).not.toContain("Internal");
+    expect(container.textContent).toContain("External");
+  });
 });
