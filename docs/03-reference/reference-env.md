@@ -53,6 +53,12 @@ with `@mozilla/readability` + `jsdom`, optionally digests bounded Gmail alias
 history, and writes unapproved `bootstrap_synthesized` candidates for admin
 review in Settings.
 
+## Automated-Email Editor (D-069)
+
+| Env var | Runtime | Required | Notes |
+| --- | --- | --- | --- |
+| `AUTOMATED_EMAIL_EDITOR_ENABLED` | `web` | no | Off unless set to `true`. While off, Houston's automated-email editor (D-057) is hidden and its editing actions refuse (D-069). Endurance's lifecycle emails are unaffected. |
+
 ## Ops Alert Notifications
 
 Single ops-alert sender in the worker emails the architect when first-party failures fire (`D-047`). Transport is Gmail via the volunteers@ OAuth — the same creds the integration-health alerter has used since `D-038`. All defaults are safe, so the foundation ships without any Railway-side action; configure these only when overriding behavior.

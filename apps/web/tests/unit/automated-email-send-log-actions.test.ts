@@ -29,6 +29,7 @@ describe("automated email send log", () => {
   let runtime: Stage1WebTestRuntime | null = null;
 
   beforeEach(async () => {
+    vi.stubEnv("AUTOMATED_EMAIL_EDITOR_ENABLED", "true");
     requireSession.mockReset();
     enqueueAutomatedEmailSendJob.mockReset();
     requireSession.mockResolvedValue({ id: "user:operator" });
@@ -42,6 +43,7 @@ describe("automated email send log", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await runtime?.dispose();
     runtime = null;
   });
@@ -157,5 +159,19 @@ describe("automated email send log", () => {
         }),
       ]),
     );
+  });
+
+  it("refuses while Houston's automated-email editor is paused (D-069)", async () => {
+    vi.unstubAllEnvs();
+    const result = await sendAutomatedEmailNowAction({
+      projectId: "project:automated-email-log",
+      templateId: "00000000-0000-4000-8000-000000000000",
+      sendId: "00000000-0000-4000-8000-000000000001",
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      code: "automated_emails_paused",
+    });
+    expect(enqueueAutomatedEmailSendJob).not.toHaveBeenCalled();
   });
 });

@@ -24,6 +24,10 @@ import { revalidateAutomatedEmailViews } from "@/src/server/settings/revalidate"
 import { getStage1WebRuntime } from "@/src/server/stage1-runtime";
 import { enqueueAutomatedEmailSendJob } from "@/src/server/automated-email/enqueue";
 import {
+  AUTOMATED_EMAIL_EDITOR_PAUSED_MESSAGE,
+  isAutomatedEmailEditorEnabled,
+} from "@/src/server/automated-email/editor-switch";
+import {
   loadAutomatedEmailKindSources,
   loadAutomatedEmailSendLogPage,
 } from "@/src/server/automated-email/selectors";
@@ -83,7 +87,11 @@ function hasWellFormedAttributes(node: unknown): boolean {
     return true;
   }
 
-  if (node.attrs !== undefined && node.attrs !== null && !isPlainObject(node.attrs)) {
+  if (
+    node.attrs !== undefined &&
+    node.attrs !== null &&
+    !isPlainObject(node.attrs)
+  ) {
     return false;
   }
 
@@ -265,6 +273,16 @@ function errorResult(
   };
 }
 
+/** Every editing action refuses while the editor is paused (D-069). */
+function pausedResult(): UiError | null {
+  return isAutomatedEmailEditorEnabled()
+    ? null
+    : errorResult(
+        "automated_emails_paused",
+        AUTOMATED_EMAIL_EDITOR_PAUSED_MESSAGE,
+      );
+}
+
 function success<T>(data: T): UiSuccess<T> {
   return { ok: true, data, requestId: requestId() };
 }
@@ -301,7 +319,8 @@ async function loadOwnedTemplate(projectId: string, templateId: string) {
 
 /** Sample withdraw link for previews; it resolves to the "link isn't valid" page. */
 function previewWithdrawUrl(): string {
-  const base = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/$/u, "") ?? "";
+  const base =
+    process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/$/u, "") ?? "";
   return `${base.length > 0 ? base : "https://comms.adventurescientists.org"}/w/preview`;
 }
 
@@ -454,6 +473,8 @@ export async function createFromKindsAction(input: {
   readonly includeCustom: boolean;
 }): Promise<UiSuccess<readonly TemplateMutationData[]> | UiError> {
   const session = await requireVolunteerSession();
+  const paused = pausedResult();
+  if (paused !== null) return paused;
   const parsed = createFromKindsSchema.safeParse(input);
   if (!parsed.success) {
     return errorResult(
@@ -590,6 +611,8 @@ export async function sendAutomatedEmailNowAction(input: {
   readonly sendId: string;
 }) {
   await requireVolunteerSession();
+  const paused = pausedResult();
+  if (paused !== null) return paused;
   const parsed = sendNowSchema.safeParse(input);
   if (!parsed.success) {
     return errorResult("validation_error", "That send could not be released.");
@@ -647,6 +670,8 @@ export async function renameTemplateAction(input: {
   readonly name: string;
 }): Promise<UiSuccess<TemplateMutationData> | UiError> {
   await requireVolunteerSession();
+  const paused = pausedResult();
+  if (paused !== null) return paused;
   const parsed = renameSchema.safeParse(input);
   if (!parsed.success) {
     return errorResult("validation_error", "Enter a template name.");
@@ -694,6 +719,8 @@ export async function saveDraftAction(input: {
   | UiError
 > {
   await requireVolunteerSession();
+  const paused = pausedResult();
+  if (paused !== null) return paused;
   const parsed = saveDraftSchema.safeParse(input);
   if (!parsed.success) {
     return errorResult(
@@ -741,6 +768,8 @@ export async function publishTemplateAction(input: {
   readonly templateId: string;
 }): Promise<UiSuccess<TemplateMutationData> | UiError> {
   const session = await requireVolunteerSession();
+  const paused = pausedResult();
+  if (paused !== null) return paused;
   const parsed = templateTargetSchema.safeParse(input);
   if (!parsed.success) {
     return errorResult(
@@ -793,6 +822,8 @@ export async function setTemplateActiveAction(input: {
   readonly isActive: boolean;
 }): Promise<UiSuccess<TemplateMutationData> | UiError> {
   await requireVolunteerSession();
+  const paused = pausedResult();
+  if (paused !== null) return paused;
   const parsed = setActiveSchema.safeParse(input);
   if (!parsed.success) {
     return errorResult(
@@ -832,6 +863,8 @@ export async function deleteTemplateAction(input: {
   readonly templateId: string;
 }): Promise<UiSuccess<{ readonly deletedId: string }> | UiError> {
   await requireVolunteerSession();
+  const paused = pausedResult();
+  if (paused !== null) return paused;
   const parsed = templateTargetSchema.safeParse(input);
   if (!parsed.success) {
     return errorResult(
@@ -919,6 +952,8 @@ export async function sendTestAction(input: {
   readonly recipientEmail: string;
 }): Promise<UiSuccess<{ readonly recipientEmail: string }> | UiError> {
   const session = await requireVolunteerSession();
+  const paused = pausedResult();
+  if (paused !== null) return paused;
   const parsed = sendTestSchema.safeParse(input);
   if (!parsed.success) {
     return errorResult("validation_error", "Enter a valid test email address.");
