@@ -12,23 +12,26 @@ import {
   SHADOW,
   SPACING,
   TYPE,
-  TRANSITION
+  TRANSITION,
 } from "@/app/_lib/design-tokens-v2";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type {
   ProjectListEntryViewModel,
   ProjectRowViewModel,
-  ProjectsSettingsViewModel
+  ProjectsSettingsViewModel,
 } from "@/src/server/settings/selectors";
 
 import { ActivationWizard } from "./activation-wizard";
 import { SettingsSection } from "./settings-section";
 
 export function ProjectsSection({
-  viewModel
+  viewModel,
+  automatedEmailsEnabled = true,
 }: {
   readonly viewModel: ProjectsSettingsViewModel;
+  /** False while Houston's automated-email editor is paused (D-069). */
+  readonly automatedEmailsEnabled?: boolean;
 }) {
   const router = useRouter();
   const [wizardRequest, setWizardRequest] = useState<{
@@ -37,7 +40,7 @@ export function ProjectsSection({
 
   function openWizard(initialProjectId?: string) {
     setWizardRequest(
-      initialProjectId === undefined ? {} : { initialProjectId }
+      initialProjectId === undefined ? {} : { initialProjectId },
     );
   }
 
@@ -87,6 +90,7 @@ export function ProjectsSection({
           open
           onClose={closeWizard}
           inactiveProjects={inactiveFlatProjects}
+          automatedEmailsEnabled={automatedEmailsEnabled}
           {...(wizardRequest.initialProjectId === undefined
             ? {}
             : { initialProjectId: wizardRequest.initialProjectId })}
@@ -97,7 +101,7 @@ export function ProjectsSection({
 }
 
 function flattenEntries(
-  entries: readonly ProjectListEntryViewModel[]
+  entries: readonly ProjectListEntryViewModel[],
 ): readonly ProjectRowViewModel[] {
   const out: ProjectRowViewModel[] = [];
 
@@ -114,11 +118,13 @@ function flattenEntries(
 function ProjectList({
   entries,
   emptyMessage,
-  renderLeading
+  renderLeading,
 }: {
   readonly entries: readonly ProjectListEntryViewModel[];
   readonly emptyMessage: string;
-  readonly renderLeading?: ((project: ProjectRowViewModel) => ReactNode) | undefined;
+  readonly renderLeading?:
+    | ((project: ProjectRowViewModel) => ReactNode)
+    | undefined;
 }) {
   return (
     <ul
@@ -126,7 +132,7 @@ function ProjectList({
         "divide-y divide-slate-100",
         RADIUS.lg,
         "border border-slate-200 bg-white",
-        SHADOW.sm
+        SHADOW.sm,
       )}
       data-testid="settings-projects-list"
     >
@@ -149,10 +155,12 @@ function ProjectList({
 
 function ProjectListEntry({
   entry,
-  renderLeading
+  renderLeading,
 }: {
   readonly entry: ProjectListEntryViewModel;
-  readonly renderLeading: ((project: ProjectRowViewModel) => ReactNode) | undefined;
+  readonly renderLeading:
+    | ((project: ProjectRowViewModel) => ReactNode)
+    | undefined;
 }) {
   const { host, connectedSubProjects } = entry;
 
@@ -188,10 +196,12 @@ function ProjectRow({
   project,
   renderLeading,
   hostName,
-  isConnectedSub = false
+  isConnectedSub = false,
 }: {
   readonly project: ProjectRowViewModel;
-  readonly renderLeading: ((project: ProjectRowViewModel) => ReactNode) | undefined;
+  readonly renderLeading:
+    | ((project: ProjectRowViewModel) => ReactNode)
+    | undefined;
   readonly hostName?: string;
   readonly isConnectedSub?: boolean;
 }) {
@@ -206,7 +216,7 @@ function ProjectRow({
         SPACING.listItem,
         TRANSITION.fast,
         "hover:bg-slate-50/80",
-        isConnectedSub ? "pl-8" : ""
+        isConnectedSub ? "pl-8" : "",
       )}
       data-testid={
         isConnectedSub
@@ -231,7 +241,7 @@ function ProjectRow({
             ? "flex min-w-0 flex-1 items-start gap-4"
             : "flex min-w-0 flex-1 flex-col gap-1",
           FOCUS_RING,
-          RADIUS.sm
+          RADIUS.sm,
         )}
         aria-label={`Open ${project.projectName}`}
       >

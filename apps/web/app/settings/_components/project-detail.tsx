@@ -208,10 +208,13 @@ function buildSubtitleParts({
 export function ProjectDetail({
   project,
   automatedEmails,
+  automatedEmailsEnabled = true,
   initialTab,
 }: {
   readonly project: ProjectSettingsDetailViewModel;
   readonly automatedEmails?: AutomatedEmailListViewModel | null;
+  /** False while Houston's automated-email editor is paused (D-069). */
+  readonly automatedEmailsEnabled?: boolean;
   readonly initialTab?: TabId | undefined;
 }) {
   const signatureTextareaRefs = useRef<
@@ -621,7 +624,9 @@ export function ProjectDetail({
   const tabs: readonly { readonly id: TabId; readonly label: string }[] = [
     { id: "overview", label: "Overview" },
     { id: "ai-knowledge", label: "AI knowledge" },
-    { id: "automated-emails", label: "Automated emails" },
+    ...(automatedEmailsEnabled
+      ? ([{ id: "automated-emails", label: "Automated emails" }] as const)
+      : []),
     ...(dangerZoneAvailable
       ? ([{ id: "danger-zone", label: "Danger zone" }] as const)
       : []),
@@ -1163,9 +1168,11 @@ export function ProjectDetail({
         id="project-tabpanel-automated-emails"
         aria-labelledby="project-tab-automated-emails"
         hidden={activeTab !== "automated-emails"}
-        className={cn(activeTab === "automated-emails" && "flex flex-col gap-5")}
+        className={cn(
+          activeTab === "automated-emails" && "flex flex-col gap-5",
+        )}
       >
-        {automatedEmails != null ? (
+        {automatedEmailsEnabled && automatedEmails != null ? (
           <AutomatedEmailTemplateList data={automatedEmails} />
         ) : null}
       </div>

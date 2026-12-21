@@ -94,52 +94,55 @@ vi.mock("../../app/settings/actions", () => ({
 }));
 
 import { ProjectDetail } from "../../app/settings/_components/project-detail";
+import type { ProjectSettingsDetailViewModel } from "../../src/server/settings/selectors";
+
+const inactiveProject: ProjectSettingsDetailViewModel = {
+  projectId: "project:inactive",
+  projectName: "Inactive Project",
+  suggestedAlias: "Inactive Project",
+  projectAlias: null,
+  postmarkSenderStatus: "unverified",
+  connectedToProjectId: null,
+  isActive: false,
+  primaryEmail: "inactive@asc.internal",
+  emailAliases: ["inactive@asc.internal"],
+  additionalEmailCount: 0,
+  aiKnowledgeUrl: null,
+  aiKnowledgeSyncedAt: null,
+  hasCachedAiKnowledge: false,
+  aiKnowledgeSources: [],
+  aiOperatingContext: "",
+  aiAutoSyncSchedule: "never",
+  aiOptimizedSynthesizedAt: null,
+  aiOptimizedLastCheckedAt: null,
+  aiOptimizedInputHash: null,
+  aiKnowledgeSynthesisStale: false,
+  memberCount: 0,
+  activationRequirementsMet: false,
+  isAdmin: false,
+  automatedEmailSummary: {
+    templateCount: 0,
+    activeCount: 0,
+  },
+  emails: [
+    {
+      id: "alias:inactive",
+      address: "inactive@asc.internal",
+      isPrimary: true,
+      signature: "",
+    },
+  ],
+  salesforceProjectId: "project:inactive",
+  connectedProjects: [],
+  connectedToHost: null,
+  availableConnectionCandidates: [],
+};
 
 describe("ProjectDetail role-aware rendering", () => {
   it("does not render mutation controls for non-admin users", () => {
     const html = renderToStaticMarkup(
       createElement(ProjectDetail, {
-        project: {
-          projectId: "project:inactive",
-          projectName: "Inactive Project",
-          suggestedAlias: "Inactive Project",
-          projectAlias: null,
-          postmarkSenderStatus: "unverified",
-          connectedToProjectId: null,
-          isActive: false,
-          primaryEmail: "inactive@asc.internal",
-          emailAliases: ["inactive@asc.internal"],
-          additionalEmailCount: 0,
-          aiKnowledgeUrl: null,
-          aiKnowledgeSyncedAt: null,
-          hasCachedAiKnowledge: false,
-          aiKnowledgeSources: [],
-          aiOperatingContext: "",
-          aiAutoSyncSchedule: "never",
-          aiOptimizedSynthesizedAt: null,
-          aiOptimizedLastCheckedAt: null,
-          aiOptimizedInputHash: null,
-          aiKnowledgeSynthesisStale: false,
-          memberCount: 0,
-          activationRequirementsMet: false,
-          isAdmin: false,
-          automatedEmailSummary: {
-            templateCount: 0,
-            activeCount: 0,
-          },
-          emails: [
-            {
-              id: "alias:inactive",
-              address: "inactive@asc.internal",
-              isPrimary: true,
-              signature: "",
-            },
-          ],
-          salesforceProjectId: "project:inactive",
-          connectedProjects: [],
-          connectedToHost: null,
-          availableConnectionCandidates: [],
-        },
+        project: inactiveProject,
       }),
     );
 
@@ -152,5 +155,23 @@ describe("ProjectDetail role-aware rendering", () => {
     expect(html).not.toContain("Sync");
     expect(html).not.toContain("Make primary");
     expect(html).not.toContain("Save signature");
+  });
+
+  it("shows the Automated emails tab by default", () => {
+    const html = renderToStaticMarkup(
+      createElement(ProjectDetail, { project: inactiveProject }),
+    );
+    expect(html).toContain("Automated emails");
+  });
+
+  it("hides the Automated emails tab while the editor is paused (D-069)", () => {
+    const html = renderToStaticMarkup(
+      createElement(ProjectDetail, {
+        project: inactiveProject,
+        automatedEmailsEnabled: false,
+      }),
+    );
+    expect(html).not.toContain("Automated emails");
+    expect(html).not.toContain('id="project-tab-automated-emails"');
   });
 });

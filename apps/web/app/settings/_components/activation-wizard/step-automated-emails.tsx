@@ -7,12 +7,15 @@ import { AutomatedEmailKindsChecklist } from "@/app/settings/_components/automat
 import { getAutomatedEmailKindSourcesAction } from "@/app/settings/projects/[projectId]/automated-emails/actions";
 
 export function StepAutomatedEmails({
+  paused = false,
   projectId,
   selectedKinds,
   includeCustom,
   onSelectedKindsChange,
   onIncludeCustomChange,
 }: {
+  /** True while Houston's automated-email editor is paused (D-069). */
+  readonly paused?: boolean;
   readonly projectId: string | null;
   readonly selectedKinds: readonly Exclude<AutomatedEmailKind, "custom">[];
   readonly includeCustom: boolean;
@@ -30,7 +33,7 @@ export function StepAutomatedEmails({
   const [loadMessage, setLoadMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (projectId === null) {
+    if (paused || projectId === null) {
       setSourceRows([]);
       setLoadMessage(null);
       return;
@@ -50,7 +53,7 @@ export function StepAutomatedEmails({
     return () => {
       current = false;
     };
-  }, [projectId]);
+  }, [paused, projectId]);
 
   const sourceProjectByKind = useMemo(
     () =>
@@ -61,6 +64,16 @@ export function StepAutomatedEmails({
       >,
     [sourceRows],
   );
+
+  if (paused) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[12px] leading-relaxed text-slate-700">
+        Automated emails are paused in Houston while the plan for them is
+        reworked, so no email shells are created for this project. You can
+        continue to the next step.
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">
