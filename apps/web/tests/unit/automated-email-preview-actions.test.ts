@@ -33,6 +33,7 @@ describe("automated email preview", () => {
   let runtime: Stage1WebTestRuntime | null = null;
 
   beforeEach(async () => {
+    vi.stubEnv("AUTOMATED_EMAIL_EDITOR_ENABLED", "true");
     requireSession.mockReset();
     requireSession.mockResolvedValue({ id: "user:operator" });
     runtime = await createStage1WebTestRuntime();
@@ -60,6 +61,7 @@ describe("automated email preview", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await runtime?.dispose();
     runtime = null;
   });
@@ -188,7 +190,10 @@ describe("automated email preview", () => {
               type: "text",
               text: "Start",
               marks: [
-                { type: "link", attrs: { href: "https://adventurescientists.org" } },
+                {
+                  type: "link",
+                  attrs: { href: "https://adventurescientists.org" },
+                },
               ],
             },
           ]),

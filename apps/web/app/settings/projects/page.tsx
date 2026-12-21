@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import { requireSession } from "@/src/server/auth/session";
 import { loadProjectsSettings } from "@/src/server/settings/selectors";
+import { isAutomatedEmailEditorEnabled } from "@/src/server/automated-email/editor-switch";
 
 import { ProjectsSection } from "../_components/projects-section";
 import { SettingsContent } from "../_components/settings-content";
@@ -19,12 +20,15 @@ export default async function SettingsProjectsPage() {
   }
 
   const viewModel = await loadProjectsSettings({
-    filter: "all"
+    filter: "all",
   });
 
   return (
     <SettingsContent>
-      <ProjectsSection viewModel={viewModel} />
+      <ProjectsSection
+        viewModel={viewModel}
+        automatedEmailsEnabled={isAutomatedEmailEditorEnabled()}
+      />
     </SettingsContent>
   );
 }
