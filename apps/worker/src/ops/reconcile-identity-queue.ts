@@ -10,6 +10,7 @@ import {
 import {
   createStage1NormalizationService,
   createStage1PersistenceService,
+  isAdventureScientistsDomainEmail,
   type NormalizedCanonicalEventResult,
   type Stage1RepositoryBundle
 } from "@as-comms/domain";
@@ -19,7 +20,6 @@ import { buildEventFromStoredData } from "./_reconcile-from-stored-evidence.js";
 
 const DEFAULT_BATCH_SIZE = 100;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
-const ADVENTURE_SCIENTISTS_DOMAIN = "@adventurescientists.org";
 
 interface GmailHistoricalReplayConfig {
   readonly liveAccount: string;
@@ -99,7 +99,7 @@ function chunkValues<TValue>(
 function isAdventureScientistsEmail(value: string): boolean {
   return (
     EMAIL_PATTERN.test(value) &&
-    value.toLowerCase().endsWith(ADVENTURE_SCIENTISTS_DOMAIN)
+    isAdventureScientistsDomainEmail(value)
   );
 }
 

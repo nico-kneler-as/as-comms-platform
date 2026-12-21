@@ -17,6 +17,7 @@ const workspaceRules = {
       "@as-comms/domain/sms-segments",
       "@as-comms/domain/automated-email-merge",
       "@as-comms/domain/signature-template",
+      "@as-comms/domain/staff-address",
       "@as-comms/db/parse-source-url",
       "@as-comms/ui",
     ]),

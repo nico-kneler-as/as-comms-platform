@@ -80,8 +80,215 @@ import {
   selectSalesforceSelfDuplicateWinner,
 } from "./outbound-email-dedup.js";
 import type { Stage1PersistenceService } from "./persistence.js";
+import {
+  classifyEmailAddress,
+  isAdventureScientistsDomainEmail,
+} from "./staff-address.js";
 
 type ContactLookupMap = ReadonlyMap<string, ContactRecord>;
+
+/**
+ * D-067: what identity resolution needs to tell staff addresses apart from
+ * project addresses (aliases, monitored mailbox). Project addresses are
+ * loaded lazily: most messages carry no AS-domain address at all.
+ */
+interface StaffIdentityContext {
+  loadProjectAddresses(): Promise<ReadonlySet<string>>;
+  readonly gmailMessageDetail:
+    | NormalizedCanonicalEventIntake["gmailMessageDetail"]
+    | undefined;
+}
+
+function createStaffIdentityContext(
+  persistence: Stage1PersistenceService,
+  gmailMessageDetail: NormalizedCanonicalEventIntake["gmailMessageDetail"],
+): StaffIdentityContext {
+  let projectAddresses: Promise<ReadonlySet<string>> | null = null;
+
+  return {
+    gmailMessageDetail,
+    loadProjectAddresses() {
+      projectAddresses ??= (async () => {
+        const aliases =
+          await persistence.repositories.projectDimensions.listAllProjectAliases();
+        return new Set(
+          [
+            ...aliases,
+            gmailMessageDetail?.capturedMailbox ?? null,
+            gmailMessageDetail?.projectInboxAlias ?? null,
+          ]
+            .filter((value): value is string => typeof value === "string")
+            .map((value) => value.trim().toLowerCase())
+            .filter((value) => value.length > 0),
+        );
+      })();
+
+      return projectAddresses;
+    },
+  };
+}
+
+async function isStaffAddressForIdentity(
+  staffContext: StaffIdentityContext,
+  email: string,
+): Promise<boolean> {
+  if (!isAdventureScientistsDomainEmail(email)) {
+    return false;
+  }
+
+  return (
+    classifyEmailAddress(email, await staffContext.loadProjectAddresses()) ===
+    "staff"
+  );
+}
+
+async function splitStaffEmails(
+  staffContext: StaffIdentityContext,
+  emails: readonly string[],
+): Promise<{
+  readonly staffEmails: readonly string[];
+  readonly nonStaffEmails: readonly string[];
+}> {
+  const staffEmails: string[] = [];
+  const nonStaffEmails: string[] = [];
+
+  for (const email of emails) {
+    if (await isStaffAddressForIdentity(staffContext, email)) {
+      staffEmails.push(email);
+    } else {
+      nonStaffEmails.push(email);
+    }
+  }
+
+  return { staffEmails, nonStaffEmails };
+}
+
+async function isStaffContactRecord(
+  persistence: Stage1PersistenceService,
+  staffContext: StaffIdentityContext,
+  contact: ContactRecord,
+): Promise<boolean> {
+  if (
+    contact.primaryEmail !== null &&
+    (await isStaffAddressForIdentity(staffContext, contact.primaryEmail))
+  ) {
+    return true;
+  }
+
+  const identities =
+    await persistence.repositories.contactIdentities.listByContactId(
+      contact.id,
+    );
+
+  for (const identity of identities) {
+    if (
+      identity.kind === "email" &&
+      (await isStaffAddressForIdentity(staffContext, identity.normalizedValue))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+const HEADER_EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu;
+
+function orderedHeaderEmails(
+  header: string | null | undefined,
+  fallback: readonly string[],
+): string[] {
+  const values =
+    typeof header === "string" && header.trim().length > 0
+      ? Array.from(header.matchAll(HEADER_EMAIL_PATTERN), (match) => match[0])
+      : fallback;
+
+  return uniqueInOrder(
+    values
+      .map((value) => value.trim().toLowerCase())
+      .filter((value) => value.length > 0),
+  );
+}
+
+function uniqueInOrder(values: readonly string[]): string[] {
+  return Array.from(new Set(values));
+}
+
+/**
+ * D-067 decision 1: a staff-sent message with several volunteers on it is
+ * anchored on the first To recipient (header order), else the first Cc.
+ * Returns null when the message is not staff-sent.
+ */
+async function resolveStaffSentAnchorOrder(
+  staffContext: StaffIdentityContext,
+): Promise<readonly string[] | null> {
+  const detail = staffContext.gmailMessageDetail;
+
+  if (detail === undefined) {
+    return null;
+  }
+
+  let staffSent = false;
+
+  for (const email of detail.fromEmails ?? []) {
+    if (await isStaffAddressForIdentity(staffContext, email)) {
+      staffSent = true;
+      break;
+    }
+  }
+
+  if (!staffSent) {
+    return null;
+  }
+
+  return uniqueInOrder([
+    ...orderedHeaderEmails(detail.toHeader, detail.toEmails ?? []),
+    ...orderedHeaderEmails(detail.ccHeader, detail.ccEmails ?? []),
+  ]);
+}
+
+/**
+ * Deterministic pick among several contacts that share one address: latest
+ * inbound, then latest activity, then contact id. Shared by the timeline
+ * fan-out (D-048) and staff-only identity resolution (D-067).
+ */
+async function pickDeterministicContactWinner(
+  persistence: Stage1PersistenceService,
+  contacts: readonly ContactRecord[],
+): Promise<ContactRecord | undefined> {
+  const projections = await Promise.all(
+    contacts.map(async (candidateContact) => ({
+      contact: candidateContact,
+      projection:
+        await persistence.repositories.inboxProjection.findByContactId(
+          candidateContact.id,
+        ),
+    })),
+  );
+  const [winner] = projections.sort((left, right) => {
+    const inboundComparison = compareNullableIsoDesc(
+      left.projection?.lastInboundAt ?? null,
+      right.projection?.lastInboundAt ?? null,
+    );
+
+    if (inboundComparison !== 0) {
+      return inboundComparison;
+    }
+
+    const activityComparison = compareNullableIsoDesc(
+      left.projection?.lastActivityAt ?? null,
+      right.projection?.lastActivityAt ?? null,
+    );
+
+    if (activityComparison !== 0) {
+      return activityComparison;
+    }
+
+    return left.contact.id.localeCompare(right.contact.id);
+  });
+
+  return winner?.contact;
+}
 
 const [
   ,
@@ -329,6 +536,10 @@ export async function applyCanonicalEventAudience(
   }
 
   const rowsByContactId = new Map<string, CanonicalEventAudienceRecord>();
+  const staffContext = createStaffIdentityContext(
+    deps.persistence,
+    input.gmailMessageDetail,
+  );
 
   for (const participant of audience.participants) {
     const normalizedEmail = normalizeEmailAddress(participant.email);
@@ -369,36 +580,10 @@ export async function applyCanonicalEventAudience(
         await deps.persistence.repositories.contacts.listByIds(
           candidateContactIds,
         );
-      const projections = await Promise.all(
-        contacts.map(async (candidateContact) => ({
-          contact: candidateContact,
-          projection:
-            await deps.persistence.repositories.inboxProjection.findByContactId(
-              candidateContact.id,
-            ),
-        })),
+      const winner = await pickDeterministicContactWinner(
+        deps.persistence,
+        contacts,
       );
-      const [winner] = projections.sort((left, right) => {
-        const inboundComparison = compareNullableIsoDesc(
-          left.projection?.lastInboundAt ?? null,
-          right.projection?.lastInboundAt ?? null,
-        );
-
-        if (inboundComparison !== 0) {
-          return inboundComparison;
-        }
-
-        const activityComparison = compareNullableIsoDesc(
-          left.projection?.lastActivityAt ?? null,
-          right.projection?.lastActivityAt ?? null,
-        );
-
-        if (activityComparison !== 0) {
-          return activityComparison;
-        }
-
-        return left.contact.id.localeCompare(right.contact.id);
-      });
 
       if (winner === undefined) {
         throw new Error(
@@ -406,31 +591,36 @@ export async function applyCanonicalEventAudience(
         );
       }
 
-      contact = winner.contact;
+      contact = winner;
 
-      await deps.persistence.saveIdentityResolutionCase({
-        id: buildAudienceIdentityCaseId(
-          input.canonicalEvent.sourceEvidenceId,
-          normalizedEmail,
-          "identity_multi_candidate",
-        ),
-        sourceEvidenceId: input.canonicalEvent.sourceEvidenceId,
-        candidateContactIds: candidateContactIds.filter(
-          (contactId) => contactId !== contact.id,
-        ),
-        reasonCode: "identity_multi_candidate",
-        status: "open",
-        openedAt: input.openedAt,
-        resolvedAt: null,
-        normalizedIdentityValues: [normalizedEmail],
-        anchoredContactId: contact.id,
-        explanation: buildIdentityConflictExplanation(
-          "identity_multi_candidate",
-        ),
-      });
-      await deps.service.refreshInboxReviewOverlay({
-        contactId: contact.id,
-      });
+      // D-067: a staff address on several contact records is not a "which
+      // volunteer is this?" question. Keep the deterministic winner and open
+      // no identity case.
+      if (!(await isStaffAddressForIdentity(staffContext, normalizedEmail))) {
+        await deps.persistence.saveIdentityResolutionCase({
+          id: buildAudienceIdentityCaseId(
+            input.canonicalEvent.sourceEvidenceId,
+            normalizedEmail,
+            "identity_multi_candidate",
+          ),
+          sourceEvidenceId: input.canonicalEvent.sourceEvidenceId,
+          candidateContactIds: candidateContactIds.filter(
+            (contactId) => contactId !== contact.id,
+          ),
+          reasonCode: "identity_multi_candidate",
+          status: "open",
+          openedAt: input.openedAt,
+          resolvedAt: null,
+          normalizedIdentityValues: [normalizedEmail],
+          anchoredContactId: contact.id,
+          explanation: buildIdentityConflictExplanation(
+            "identity_multi_candidate",
+          ),
+        });
+        await deps.service.refreshInboxReviewOverlay({
+          contactId: contact.id,
+        });
+      }
     }
 
     const nextRecord = canonicalEventAudienceSchema.parse({
@@ -2301,9 +2491,62 @@ async function resolveIdentityDecision(
   context: IdentityResolutionContext,
   sourceEvidenceId: string,
   openedAt: string,
-  identity: NormalizedIdentityEvidence,
+  rawIdentity: NormalizedIdentityEvidence,
   provider: Provider,
+  staffContext: StaffIdentityContext,
 ): Promise<IdentityResolutionDecision> {
+  // D-067: a staff address is never evidence for which volunteer a message
+  // belongs to. Split staff addresses off before matching.
+  const { staffEmails, nonStaffEmails } = await splitStaffEmails(
+    staffContext,
+    rawIdentity.normalizedEmails,
+  );
+  const isSalesforceAnchored =
+    rawIdentity.salesforceContactId !== null && provider === "salesforce";
+
+  if (
+    !isSalesforceAnchored &&
+    staffEmails.length > 0 &&
+    nonStaffEmails.length === 0 &&
+    rawIdentity.normalizedPhones.length === 0 &&
+    rawIdentity.volunteerIdPlainValues.length === 0
+  ) {
+    // Internal mail: a staff address is the only evidence. Resolve to the
+    // staff contact (deterministic winner when the address sits on several
+    // records) and open no case, so the message is written, not held.
+    const staffMatches = uniqueById(
+      Array.from(
+        (
+          await context.loadContactsForIdentityKind("email", staffEmails)
+        ).values(),
+      ),
+    );
+
+    if (staffMatches.length === 0) {
+      return {
+        outcome: "create_new_contact",
+        normalizedEmail: requireValue(
+          staffEmails[0],
+          "Expected a staff email for staff-only identity evidence.",
+        ),
+        normalizedPhone: null,
+      };
+    }
+
+    return {
+      outcome: "resolved",
+      contact: requireValue(
+        await pickDeterministicContactWinner(context.persistence, staffMatches),
+        "Expected a staff contact winner.",
+      ),
+      reviewInput: null,
+    };
+  }
+
+  const identity: NormalizedIdentityEvidence =
+    staffEmails.length === 0
+      ? rawIdentity
+      : { ...rawIdentity, normalizedEmails: [...nonStaffEmails] };
   const emailMatches = await context.loadContactsForIdentityKind(
     "email",
     identity.normalizedEmails,
@@ -2371,6 +2614,21 @@ async function resolveIdentityDecision(
           }),
         );
 
+      // D-067: staff contacts open no identity cases.
+      if (
+        await isStaffContactRecord(
+          context.persistence,
+          staffContext,
+          anchored,
+        )
+      ) {
+        return {
+          outcome: "resolved",
+          contact: anchored,
+          reviewInput: null,
+        };
+      }
+
       if (allConflictsArePureEmailOnly) {
         await autoMergeEmailOnlyConflictsIntoAnchored(context, {
           sourceEvidenceId,
@@ -2415,6 +2673,19 @@ async function resolveIdentityDecision(
   const phoneMatchesList = uniqueById(Array.from(phoneMatches.values()));
 
   if (emailMatchesList.length > 1) {
+    const staffSentAnchor = await resolveStaffSentSingleAnchor(context, {
+      staffContext,
+      candidateEmails: identity.normalizedEmails,
+    });
+
+    if (staffSentAnchor !== null) {
+      return {
+        outcome: "resolved",
+        contact: staffSentAnchor,
+        reviewInput: null,
+      };
+    }
+
     return {
       outcome: "needs_identity_review",
       reviewInput: identityAmbiguityInputSchema.parse({
@@ -2547,6 +2818,48 @@ async function resolveIdentityDecision(
       explanation: buildIdentityMissingAnchorExplanation(identity),
     }),
   };
+}
+
+/**
+ * D-067 decision 1: a staff-sent message with several volunteers on it is
+ * written to the first To recipient (else Cc) whose address matches exactly
+ * one contact. Returns null when the message is not staff-sent or that
+ * recipient's own address is ambiguous (a genuine volunteer question).
+ */
+async function resolveStaffSentSingleAnchor(
+  context: IdentityResolutionContext,
+  input: {
+    readonly staffContext: StaffIdentityContext;
+    readonly candidateEmails: readonly string[];
+  },
+): Promise<ContactRecord | null> {
+  const anchorOrder = await resolveStaffSentAnchorOrder(input.staffContext);
+
+  if (anchorOrder === null) {
+    return null;
+  }
+
+  const candidates = new Set(input.candidateEmails);
+
+  for (const email of anchorOrder) {
+    if (!candidates.has(email)) {
+      continue;
+    }
+
+    const matches = uniqueById(
+      Array.from(
+        (await context.loadContactsForIdentityKind("email", [email])).values(),
+      ),
+    );
+
+    if (matches.length === 0) {
+      continue;
+    }
+
+    return matches.length === 1 ? (matches[0] ?? null) : null;
+  }
+
+  return null;
 }
 
 async function resolveRoutingDecision(
@@ -3544,6 +3857,7 @@ export function createStage1NormalizationService(
         parsed.sourceEvidence.receivedAt,
         parsed.identity,
         parsed.sourceEvidence.provider,
+        createStaffIdentityContext(persistence, parsed.gmailMessageDetail),
       );
 
       if (identityDecision.outcome === "needs_identity_review") {

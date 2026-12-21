@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useRef } from "react";
 
+import { isAdventureScientistsDomainEmail } from "@as-comms/domain/staff-address";
+
 import type { InboxListItemViewModel } from "../_lib/view-models";
 import { InboxAvatar } from "./inbox-avatar";
 import { FlagIcon, MailIcon, PhoneIcon } from "./icons";
@@ -35,7 +37,7 @@ export function InboxRow({ item, isActive }: RowProps) {
     item.projectLabel === null && item.volunteerStage === "non-volunteer";
   const isAdventuresScientistsContact =
     item.primaryEmail !== null &&
-    /@adventurescientists\.org$/i.test(item.primaryEmail);
+    isAdventureScientistsDomainEmail(item.primaryEmail);
   const showAsBadge =
     isNonVolunteerWithoutProject && isAdventuresScientistsContact;
   const showExternalBadge =

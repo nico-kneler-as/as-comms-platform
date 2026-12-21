@@ -40,6 +40,10 @@ export default defineConfig({
         ),
       },
       {
+        find: "@as-comms/domain/staff-address",
+        replacement: path.resolve(repoRoot, "packages/domain/src/staff-address.ts"),
+      },
+      {
         find: "@as-comms/domain",
         replacement: path.resolve(repoRoot, "packages/domain/src/index.ts"),
       },
