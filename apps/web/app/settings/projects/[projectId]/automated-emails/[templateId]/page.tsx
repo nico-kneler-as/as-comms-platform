@@ -4,6 +4,7 @@ import { AutomatedEmailTemplateEditor } from "../_components/template-editor";
 import { SettingsContent } from "../../../../_components/settings-content";
 import { requireSession } from "@/src/server/auth/session";
 import { loadAutomatedEmailEditor } from "@/src/server/automated-email/selectors";
+import { isAutomatedEmailEditorEnabled } from "@/src/server/automated-email/editor-switch";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,12 @@ export default async function AutomatedEmailEditorPage({ params }: PageProps) {
   }
 
   const { projectId, templateId } = await params;
+  if (!isAutomatedEmailEditorEnabled()) {
+    // Paused (D-069): back to the project page.
+    redirect(
+      `/settings/projects/${encodeURIComponent(decodeURIComponent(projectId))}`,
+    );
+  }
   const data = await loadAutomatedEmailEditor(
     decodeURIComponent(projectId),
     decodeURIComponent(templateId),

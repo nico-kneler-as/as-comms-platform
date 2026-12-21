@@ -47,6 +47,8 @@ export interface ActivationWizardProps {
   readonly onClose: () => void;
   readonly inactiveProjects: readonly ProjectRowViewModel[];
   readonly initialProjectId?: string;
+  /** False while Houston's automated-email editor is paused (D-069). */
+  readonly automatedEmailsEnabled?: boolean;
 }
 
 export function ActivationWizard({
@@ -54,6 +56,7 @@ export function ActivationWizard({
   onClose,
   inactiveProjects,
   initialProjectId,
+  automatedEmailsEnabled = true,
 }: ActivationWizardProps) {
   const [state, dispatch] = useReducer(
     activationWizardReducer,
@@ -206,8 +209,9 @@ export function ActivationWizard({
     }
 
     if (
-      state.automatedEmailKinds.length > 0 ||
-      state.includeCustomAutomatedEmail
+      automatedEmailsEnabled &&
+      (state.automatedEmailKinds.length > 0 ||
+        state.includeCustomAutomatedEmail)
     ) {
       const templatesResult = await createFromKindsAction({
         projectId: selectedProject.projectId,
@@ -354,6 +358,7 @@ export function ActivationWizard({
 
               {!isActivated && state.step === 3 ? (
                 <StepAutomatedEmails
+                  paused={!automatedEmailsEnabled}
                   projectId={selectedProject?.projectId ?? null}
                   selectedKinds={state.automatedEmailKinds}
                   includeCustom={state.includeCustomAutomatedEmail}
