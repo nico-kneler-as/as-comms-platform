@@ -26,6 +26,7 @@ import {
   projectAliases,
   type Stage1Database,
 } from "@as-comms/db";
+import { STAFF_EMAIL_SQL_LIKE_PATTERN } from "@as-comms/domain";
 
 import { parseCliFlags, readRequiredFlag } from "./helpers.js";
 
@@ -452,7 +453,7 @@ async function loadTeamDirectory(
           eq(contactIdentities.source, "gmail"),
           eq(contactIdentities.source, "salesforce"),
         ),
-        like(contactIdentities.normalizedValue, "%@adventurescientists.org"),
+        like(contactIdentities.normalizedValue, STAFF_EMAIL_SQL_LIKE_PATTERN),
       ),
     );
 
@@ -466,7 +467,7 @@ async function loadTeamDirectory(
       and(
         like(contacts.id, "contact:salesforce:%"),
         isNotNull(contacts.primaryEmail),
-        like(sql`lower(${contacts.primaryEmail})`, "%@adventurescientists.org"),
+        like(sql`lower(${contacts.primaryEmail})`, STAFF_EMAIL_SQL_LIKE_PATTERN),
       ),
     );
 
