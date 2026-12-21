@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   classifyEmailAddress,
   isAdventureScientistsDomainEmail,
+  isAsTeamAddressRole,
+  isCoordinatorEmailAddress,
   isStaffContact,
   isStaffEmailAddress,
   STAFF_EMAIL_DOMAIN,
@@ -23,6 +25,11 @@ describe("classifyEmailAddress (D-067)", () => {
     ["former staff address", "hailey@adventurescientists.org", "staff"],
     ["role address", "info@adventurescientists.org", "staff"],
     ["admin role address", "admin+1@adventurescientists.org", "staff"],
+    ["coordinator role address", "wa-rural-coordinator@adventurescientists.org", "coordinator"],
+    ["coordinator role address, mixed case", " OR-Urban-Coordinator@AdventureScientists.org", "coordinator"],
+    ["'coordinator' alone is staff", "coordinator@adventurescientists.org", "staff"],
+    ["'coordinator' mid-local-part is staff", "coordinator-team@adventurescientists.org", "staff"],
+    ["coordinator pattern off the AS domain", "wa-rural-coordinator@example.org", "external"],
     ["staff member's personal Gmail", "lila.sadler@gmail.com", "external"],
     ["volunteer", "barbara@example.org", "external"],
     ["look-alike domain", "someone@notadventurescientists.org.evil.com", "external"],
@@ -86,6 +93,35 @@ describe("domain helpers", () => {
     expect(
       isStaffEmailAddress("pnwbio@adventurescientists.org", projectAddresses),
     ).toBe(false);
+  });
+});
+
+describe("coordinators (D-070)", () => {
+  it("counts coordinators with staff as AS team, never identity evidence", () => {
+    expect(isAsTeamAddressRole("staff")).toBe(true);
+    expect(isAsTeamAddressRole("coordinator")).toBe(true);
+    expect(isAsTeamAddressRole("project")).toBe(false);
+    expect(isAsTeamAddressRole("external")).toBe(false);
+    expect(
+      isStaffEmailAddress("ca-urban-coordinator@adventurescientists.org"),
+    ).toBe(true);
+  });
+
+  it("isCoordinatorEmailAddress is true only for the role pattern", () => {
+    expect(
+      isCoordinatorEmailAddress("ca-rural-coordinator@adventurescientists.org"),
+    ).toBe(true);
+    expect(isCoordinatorEmailAddress("lila@adventurescientists.org")).toBe(false);
+    expect(isCoordinatorEmailAddress("wa-rural-coordinator@gmail.com")).toBe(false);
+  });
+
+  it("a project alias that matches the pattern stays the project", () => {
+    expect(
+      classifyEmailAddress(
+        "wa-rural-coordinator@adventurescientists.org",
+        new Set(["wa-rural-coordinator@adventurescientists.org"]),
+      ),
+    ).toBe("project");
   });
 });
 

@@ -33,7 +33,7 @@ export function createGetContactTimelineTool(): McpToolEntry<
     name: TOOL_NAME,
     title: "Get Contact Timeline",
     description:
-      "Read a contact's chronological inbox history without changing unread or read-audit state. Use this when you need to answer whether someone replied or what was said.",
+      "Read a contact's chronological inbox history without changing unread or read-audit state. Use this when you need to answer whether someone replied or what was said. An entry with senderRole \"staff\" (actorLabel \"AS team · <name>\") was written by an Adventure Scientists colleague; senderRole \"coordinator\" (actorLabel \"Coordinator · <name>\") by a contracted coordinator who works with Adventure Scientists but is not staff. Neither is the volunteer, and neither counts as a reply.",
     inputSchema: getContactTimelineInputSchema,
     async handler(input, context) {
       requireAuthenticatedOperator(context)

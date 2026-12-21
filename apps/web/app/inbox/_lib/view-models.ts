@@ -315,7 +315,7 @@ export interface InboxTimelineEntryViewModel {
    * @adventurescientists.org address (left bubble, "AS team" label, never a
    * reply), "external" = anyone else. Absent for non-email entries.
    */
-  readonly senderRole?: "project" | "staff" | "external";
+  readonly senderRole?: "project" | "staff" | "coordinator" | "external";
   /** Staff-sent with no external participant: shows an "Internal" marker. */
   readonly isInternal?: boolean;
   readonly sendStatus: InboxTimelineEntrySendStatus;

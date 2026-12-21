@@ -220,6 +220,7 @@ describe("retrieveGrounding", () => {
       (event) => event.canonicalEventId === staff.canonicalEventId,
     );
     expect(staffEvent?.staffSenderLabel).toBe("AS team · Lila");
+    expect(staffEvent?.staffSenderRole).toBe("staff");
     expect(
       bundle.recentEvents
         .filter((event) => event.canonicalEventId !== staff.canonicalEventId)

@@ -107,6 +107,11 @@ export const aiThreadContextEventSchema = z.object({
    * their own @adventurescientists.org address. Never the volunteer.
    */
   staffSenderLabel: z.string().nullable().optional(),
+  /**
+   * D-070: "coordinator" when the sender is a contracted coordinator's role
+   * address (`*-coordinator@`); they work with AS but are not staff.
+   */
+  staffSenderRole: z.enum(["staff", "coordinator"]).nullable().optional(),
 });
 export type AiThreadContextEvent = z.infer<typeof aiThreadContextEventSchema>;
 

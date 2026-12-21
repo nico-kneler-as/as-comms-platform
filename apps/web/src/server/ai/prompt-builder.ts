@@ -19,10 +19,34 @@ function renderContextSection(
   ].join("\n");
 }
 
-function isStaffSent(event: {
+interface StaffSenderFields {
   readonly staffSenderLabel?: string | null | undefined;
-}): boolean {
+  readonly staffSenderRole?: "staff" | "coordinator" | null | undefined;
+}
+
+function isStaffSent(event: StaffSenderFields): boolean {
   return typeof event.staffSenderLabel === "string";
+}
+
+function isCoordinatorSent(event: StaffSenderFields): boolean {
+  return event.staffSenderRole === "coordinator";
+}
+
+/** D-067 / D-070: who wrote a message that is not the volunteer's. */
+function recentEventSenderNote(event: StaffSenderFields): string {
+  if (isCoordinatorSent(event)) {
+    return ` from ${event.staffSenderLabel ?? "Coordinator"} (a coordinator who works with Adventure Scientists, not a colleague and not the volunteer)`;
+  }
+
+  return ` from ${event.staffSenderLabel ?? "AS team"} (a colleague, not the volunteer)`;
+}
+
+function targetInboundHeader(event: StaffSenderFields): string {
+  if (isCoordinatorSent(event)) {
+    return `Inbound message (from ${event.staffSenderLabel ?? "Coordinator"}, a coordinator who works with Adventure Scientists, not a staff colleague and not the volunteer; do not answer it as if the volunteer wrote it):`;
+  }
+
+  return `Inbound message (from ${event.staffSenderLabel ?? "AS team"}, a colleague at Adventure Scientists, not the volunteer; do not answer it as if the volunteer wrote it):`;
 }
 
 function renderRecentEvents(bundle: GroundingBundle): string {
@@ -34,9 +58,7 @@ function renderRecentEvents(bundle: GroundingBundle): string {
     .map((event) =>
       [
         `- ${event.occurredAt} | ${event.direction} ${event.channel}${
-          isStaffSent(event)
-            ? ` from ${event.staffSenderLabel ?? "AS team"} (a colleague, not the volunteer)`
-            : ""
+          isStaffSent(event) ? recentEventSenderNote(event) : ""
         }`,
         event.subject ? `Subject: ${event.subject}` : null,
         event.body ? `Body: ${event.body}` : null,
@@ -218,7 +240,7 @@ function buildContextPayload(bundle: GroundingBundle): string {
 
   return [
     isStaffSent(bundle.targetInbound)
-      ? `Inbound message (from ${bundle.targetInbound.staffSenderLabel ?? "AS team"}, a colleague at Adventure Scientists, not the volunteer; do not answer it as if the volunteer wrote it):`
+      ? targetInboundHeader(bundle.targetInbound)
       : "Inbound message:",
     bundle.targetInbound.body,
     "",

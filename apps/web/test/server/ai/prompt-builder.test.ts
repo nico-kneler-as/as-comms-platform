@@ -287,6 +287,48 @@ describe("prompt builder", () => {
     );
   });
 
+  it("labels a coordinator's email as from a coordinator, not a colleague or the volunteer (D-070)", () => {
+    const prompt = buildDraftPrompt(
+      {
+        ...baseBundle,
+        targetInbound:
+          baseBundle.targetInbound === null
+            ? null
+            : {
+                ...baseBundle.targetInbound,
+                staffSenderLabel: "Coordinator · Deb",
+                staffSenderRole: "coordinator",
+              },
+        recentEvents: [
+          {
+            ...baseBundle.recentEvents[0]!,
+            direction: "inbound",
+            staffSenderLabel: "Coordinator · Deb",
+            staffSenderRole: "coordinator",
+          },
+        ],
+      },
+      {
+        contactId: "contact:maya",
+        projectId: "project:whitebark",
+        intent: "reply",
+        threadCursor: "event:inbound-1",
+        repromptIndex: 0,
+        channel: "email",
+        mode: "draft",
+      },
+    );
+    const content = prompt.messages[0]?.content ?? "";
+
+    expect(content).toContain(
+      "Inbound message (from Coordinator · Deb, a coordinator who works with Adventure Scientists, not a staff colleague and not the volunteer",
+    );
+    expect(content).toContain(
+      "| inbound email from Coordinator · Deb (a coordinator who works with Adventure Scientists, not a colleague and not the volunteer)",
+    );
+    expect(content).not.toContain("a colleague at Adventure Scientists");
+  });
+
   it("builds the draft prompt", () => {
     const prompt = buildDraftPrompt(baseBundle, {
       contactId: "contact:maya",

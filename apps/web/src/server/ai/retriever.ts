@@ -1,6 +1,9 @@
 import type { Stage1RepositoryBundle } from "@as-comms/domain";
 import { filterItemsAtOrAfterPlatformFullCaptureCutover } from "@/app/_lib/cutover";
-import { resolveStaffEmailMarkers } from "@/app/inbox/_lib/staff-sender";
+import {
+  resolveStaffEmailMarkers,
+  type StaffEmailMarkers,
+} from "@/app/inbox/_lib/staff-sender";
 
 import type {
   AiDraftGrounding,
@@ -8,6 +11,24 @@ import type {
   AiThreadContextEvent,
   GroundingBundle,
 } from "./types";
+
+/** D-067 / D-070: who among the AS team sent an email, for the AI prompt. */
+function staffSenderFields(markers: StaffEmailMarkers | null): {
+  readonly staffSenderLabel: string | null;
+  readonly staffSenderRole: "staff" | "coordinator" | null;
+} {
+  const label = markers?.staffActorLabel ?? null;
+
+  if (label === null) {
+    return { staffSenderLabel: null, staffSenderRole: null };
+  }
+
+  return {
+    staffSenderLabel: label,
+    staffSenderRole:
+      markers?.senderRole === "coordinator" ? "coordinator" : "staff",
+  };
+}
 
 type AiRetrieverRepositories = Pick<
   Stage1RepositoryBundle,
@@ -228,7 +249,7 @@ export async function retrieveGrounding(
               (direction === "inbound" ? "Inbound email" : "Outbound email"),
             body,
             threadId: gmailDetail?.gmailThreadId ?? null,
-            staffSenderLabel:
+            ...staffSenderFields(
               gmailDetail === undefined
                 ? null
                 : resolveStaffEmailMarkers({
@@ -249,7 +270,8 @@ export async function retrieveGrounding(
                         .filter((value): value is string => value !== null)
                         .map((value) => value.trim().toLowerCase()),
                     ),
-                  }).staffActorLabel,
+                  }),
+            ),
           },
         ];
       }
