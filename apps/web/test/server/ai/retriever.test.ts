@@ -5,6 +5,7 @@ import {
   type Stage1WebTestRuntime,
 } from "../../../src/server/stage1-runtime.test-support";
 import { retrieveGrounding } from "../../../src/server/ai/retriever";
+import { seedInboxEmailEvent } from "../../../tests/unit/inbox-stage1-helpers";
 import {
   seedAiContact,
   seedAiKnowledge,
@@ -189,6 +190,41 @@ describe("retrieveGrounding", () => {
       "knowledge:whitebark:field-kit",
     ]);
     expect(bundle.grounding.some((entry) => entry.tier === 3)).toBe(true);
+  });
+
+  it("labels a colleague's email in the thread as AS team (D-067)", async () => {
+    if (!runtime) {
+      throw new Error("Expected runtime.");
+    }
+
+    const staff = await seedInboxEmailEvent(runtime.context, {
+      id: "thread-1-staff",
+      contactId: "contact:maya",
+      occurredAt: "2026-04-25T10:00:00.000Z",
+      direction: "outbound",
+      subject: "Re: Whitebark kit",
+      snippet: "Looping in the field lead.",
+      bodyTextPreview: "Looping in the field lead.",
+      fromHeader: "Lila Sadler <lila@adventurescientists.org>",
+      toHeader: "Maya <maya@example.org>",
+    });
+
+    const bundle = await retrieveGrounding(runtime.context.repositories, {
+      contactId: "contact:maya",
+      projectId: null,
+      intent: "new",
+      threadCursor: null,
+    });
+
+    const staffEvent = bundle.recentEvents.find(
+      (event) => event.canonicalEventId === staff.canonicalEventId,
+    );
+    expect(staffEvent?.staffSenderLabel).toBe("AS team · Lila");
+    expect(
+      bundle.recentEvents
+        .filter((event) => event.canonicalEventId !== staff.canonicalEventId)
+        .every((event) => event.staffSenderLabel == null),
+    ).toBe(true);
   });
 
   it("returns a null-safe bundle when the project entry is missing", async () => {

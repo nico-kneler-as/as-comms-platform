@@ -1,5 +1,6 @@
 import type { Stage1RepositoryBundle } from "@as-comms/domain";
 import { filterItemsAtOrAfterPlatformFullCaptureCutover } from "@/app/_lib/cutover";
+import { resolveStaffEmailMarkers } from "@/app/inbox/_lib/staff-sender";
 
 import type {
   AiDraftGrounding,
@@ -175,7 +176,7 @@ export async function retrieveGrounding(
     canonicalEvents,
   ).filter((event) => isCommunicationEvent(event.eventType));
   const sourceEvidenceIds = communicationEvents.map((event) => event.sourceEvidenceId);
-  const [gmailDetails, salesforceDetails, simpleTextingDetails] =
+  const [gmailDetails, salesforceDetails, simpleTextingDetails, projectAliases] =
     await Promise.all([
       repositories.gmailMessageDetails.listBySourceEvidenceIds(sourceEvidenceIds),
       repositories.salesforceCommunicationDetails.listBySourceEvidenceIds(
@@ -184,6 +185,7 @@ export async function retrieveGrounding(
       repositories.simpleTextingMessageDetails.listBySourceEvidenceIds(
         sourceEvidenceIds,
       ),
+      repositories.projectDimensions.listAllProjectAliases(),
     ]);
 
   const gmailDetailBySourceEvidenceId = new Map(
@@ -226,6 +228,28 @@ export async function retrieveGrounding(
               (direction === "inbound" ? "Inbound email" : "Outbound email"),
             body,
             threadId: gmailDetail?.gmailThreadId ?? null,
+            staffSenderLabel:
+              gmailDetail === undefined
+                ? null
+                : resolveStaffEmailMarkers({
+                    fromHeader: gmailDetail.fromHeader,
+                    fromEmails: gmailDetail.fromEmails,
+                    toHeader: gmailDetail.toHeader,
+                    ccHeader: gmailDetail.ccHeader,
+                    recipientEmails: [
+                      ...gmailDetail.toEmails,
+                      ...gmailDetail.ccEmails,
+                    ],
+                    projectAddresses: new Set(
+                      [
+                        ...projectAliases,
+                        gmailDetail.capturedMailbox,
+                        gmailDetail.projectInboxAlias,
+                      ]
+                        .filter((value): value is string => value !== null)
+                        .map((value) => value.trim().toLowerCase()),
+                    ),
+                  }).staffActorLabel,
           },
         ];
       }

@@ -251,6 +251,42 @@ describe("prompt builder", () => {
     expect(noRulesPrompt.system).not.toContain("Never tell the volunteer to email");
   });
 
+  it("labels a colleague's email as AS team so the draft never answers them as the volunteer (D-067)", () => {
+    const prompt = buildDraftPrompt(
+      {
+        ...baseBundle,
+        targetInbound:
+          baseBundle.targetInbound === null
+            ? null
+            : { ...baseBundle.targetInbound, staffSenderLabel: "AS team · Lila" },
+        recentEvents: [
+          {
+            ...baseBundle.recentEvents[0]!,
+            direction: "inbound",
+            staffSenderLabel: "AS team · Chrissy",
+          },
+        ],
+      },
+      {
+        contactId: "contact:maya",
+        projectId: "project:whitebark",
+        intent: "reply",
+        threadCursor: "event:inbound-1",
+        repromptIndex: 0,
+        channel: "email",
+        mode: "draft",
+      },
+    );
+    const content = prompt.messages[0]?.content ?? "";
+
+    expect(content).toContain(
+      "Inbound message (from AS team · Lila, a colleague at Adventure Scientists, not the volunteer",
+    );
+    expect(content).toContain(
+      "| inbound email from AS team · Chrissy (a colleague, not the volunteer)",
+    );
+  });
+
   it("builds the draft prompt", () => {
     const prompt = buildDraftPrompt(baseBundle, {
       contactId: "contact:maya",

@@ -19,6 +19,12 @@ function renderContextSection(
   ].join("\n");
 }
 
+function isStaffSent(event: {
+  readonly staffSenderLabel?: string | null | undefined;
+}): boolean {
+  return typeof event.staffSenderLabel === "string";
+}
+
 function renderRecentEvents(bundle: GroundingBundle): string {
   if (bundle.recentEvents.length === 0) {
     return "No recent thread context is available.";
@@ -27,7 +33,11 @@ function renderRecentEvents(bundle: GroundingBundle): string {
   return bundle.recentEvents
     .map((event) =>
       [
-        `- ${event.occurredAt} | ${event.direction} ${event.channel}`,
+        `- ${event.occurredAt} | ${event.direction} ${event.channel}${
+          isStaffSent(event)
+            ? ` from ${event.staffSenderLabel ?? "AS team"} (a colleague, not the volunteer)`
+            : ""
+        }`,
         event.subject ? `Subject: ${event.subject}` : null,
         event.body ? `Body: ${event.body}` : null,
       ]
@@ -207,7 +217,9 @@ function buildContextPayload(bundle: GroundingBundle): string {
   }
 
   return [
-    "Inbound message:",
+    isStaffSent(bundle.targetInbound)
+      ? `Inbound message (from ${bundle.targetInbound.staffSenderLabel ?? "AS team"}, a colleague at Adventure Scientists, not the volunteer; do not answer it as if the volunteer wrote it):`
+      : "Inbound message:",
     bundle.targetInbound.body,
     "",
     "Recent thread context:",
