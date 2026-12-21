@@ -6,6 +6,7 @@ import { useCallback, useRef } from "react";
 
 import { isAdventureScientistsDomainEmail } from "@as-comms/domain/staff-address";
 
+import { INTERNAL_MARKER_LABEL } from "../_lib/staff-sender";
 import type { InboxListItemViewModel } from "../_lib/view-models";
 import { InboxAvatar } from "./inbox-avatar";
 import { FlagIcon, MailIcon, PhoneIcon } from "./icons";
@@ -38,8 +39,8 @@ export function InboxRow({ item, isActive }: RowProps) {
   const isAdventuresScientistsContact =
     item.primaryEmail !== null &&
     isAdventureScientistsDomainEmail(item.primaryEmail);
-  const showAsBadge =
-    isNonVolunteerWithoutProject && isAdventuresScientistsContact;
+  // D-067: every staff contact's row is internal, whatever its projects.
+  const showInternalBadge = isAdventuresScientistsContact;
   const showExternalBadge =
     isNonVolunteerWithoutProject && !isAdventuresScientistsContact;
   const queryString = searchParams.toString();
@@ -49,7 +50,7 @@ export function InboxRow({ item, isActive }: RowProps) {
 
   const showBadges =
     Boolean(item.projectLabel) ||
-    showAsBadge ||
+    showInternalBadge ||
     showExternalBadge ||
     item.isSpam === true ||
     item.needsFollowUp;
@@ -149,9 +150,9 @@ export function InboxRow({ item, isActive }: RowProps) {
                     )}
                   </span>
                 ) : null}
-                {showAsBadge ? (
+                {showInternalBadge ? (
                   <span className="inline-flex items-center rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                    AS
+                    {INTERNAL_MARKER_LABEL}
                   </span>
                 ) : null}
                 {showExternalBadge ? (

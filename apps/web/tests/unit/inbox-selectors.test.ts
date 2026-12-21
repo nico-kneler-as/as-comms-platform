@@ -5250,6 +5250,24 @@ describe("real inbox selectors", () => {
       }
     }
 
+    // B5: a volunteer row whose latest message came from a colleague says
+    // so; staff rows and alias sends get no prefix.
+    const rows = [
+      ...(await getInboxList("inbox")).items,
+      ...(await getInboxList("sent")).items,
+    ];
+    const snippetFor = (contactId: string) =>
+      rows.find((row) => row.contactId === contactId)?.snippet;
+    expect(snippetFor("contact:d067-staff-to-volunteer")).toBe(
+      "AS team · Lila: Field kit body.",
+    );
+    expect(snippetFor("contact:d067-volunteer-cc")).toBe(
+      "AS team · Lila: Field kit body.",
+    );
+    expect(snippetFor("contact:d067-staff-page")).toBe("Field kit body.");
+    expect(snippetFor("contact:d067-alias-sender")).toBe("Field kit body.");
+    expect(snippetFor("contact:d067-personal-gmail")).toBe("Field kit body.");
+
     const volunteerPage = await getInboxDetail(
       "contact:d067-staff-to-volunteer",
     );

@@ -959,7 +959,7 @@ describe("Inbox list shell", () => {
     expect(row?.textContent).not.toContain("via ");
   });
 
-  it("renders staff-origin non-volunteer rows with an AS chip", async () => {
+  it("renders staff-origin non-volunteer rows with an Internal chip (D-067)", async () => {
     fetchInboxListPageMock.mockResolvedValue(buildList());
     const baseItem = buildList().items[0];
 
@@ -985,7 +985,7 @@ describe("Inbox list shell", () => {
 
     const row = activeSession.container.querySelector("[data-inbox-row='true']");
 
-    expect(row?.textContent).toContain("AS");
+    expect(row?.textContent).toContain("Internal");
     expect(row?.textContent).not.toContain("Amazon Basin");
     expect(row?.innerHTML).toContain("bg-emerald-50");
     expect(row?.innerHTML).not.toContain("External");
