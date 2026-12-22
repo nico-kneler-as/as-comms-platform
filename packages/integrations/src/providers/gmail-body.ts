@@ -304,7 +304,16 @@ function decodeHtmlEntities(value: string): string {
     .replace(/&#x27;/giu, "'");
 }
 
-function decodeQuotedPrintable(value: string): string {
+/**
+ * Uppercase escapes that only occur in text that really is quoted-printable:
+ * an escaped "=", an escaped UTF-8 multi-byte character, or a soft line break
+ * at the usual 76-column wrap.
+ */
+const QUOTED_PRINTABLE_EVIDENCE_PATTERN =
+  /=3D|=[C-F][0-9A-F]=[89AB][0-9A-F]|^.{70,75}=\r?$/mu;
+const URL_PATTERN = /(https?:\/\/[^\s<>"]+)/giu;
+
+function decodeQuotedPrintableEscapes(value: string): string {
   const unfolded = value.replace(/=(?:\r\n|\r|\n)/gu, "");
 
   return unfolded.replace(/(?:=[0-9A-F]{2})+/giu, (match) => {
@@ -313,12 +322,29 @@ function decodeQuotedPrintable(value: string): string {
         .split("=")
         .filter((segment) => segment.length > 0)
         .map((segment) => Number.parseInt(segment, 16));
-
       return Buffer.from(bytes).toString("utf8");
     } catch {
       return match;
     }
   });
+}
+
+/**
+ * Bodies are usually already decoded, so "=44" inside a link is part of the
+ * link (`/report?trip=44a1…`), not an escape. Unless the text shows it is
+ * still quoted-printable, links are left exactly as written.
+ */
+function decodeQuotedPrintable(value: string): string {
+  if (QUOTED_PRINTABLE_EVIDENCE_PATTERN.test(value)) {
+    return decodeQuotedPrintableEscapes(value);
+  }
+
+  return value
+    .split(URL_PATTERN)
+    .map((segment, index) =>
+      index % 2 === 1 ? segment : decodeQuotedPrintableEscapes(segment),
+    )
+    .join("");
 }
 
 function stripMimeScaffolding(value: string): string {
@@ -703,6 +729,18 @@ function containsEncryptedBodyPartInternal(
   });
 }
 
+function decodeNonAsciiUtf8(bytes: Buffer): string | null {
+  if (!bytes.some((byte) => byte >= 0x80)) {
+    return null;
+  }
+
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 // Gmail's API pre-decodes Content-Transfer-Encoding before returning body.data,
 // so the bytes we get from decodePartBody are already plaintext (per the
 // declared charset). We must NOT re-apply CTE — feeding back to mailparser
@@ -716,6 +754,14 @@ function decodePartContentDirect(
   const rawBody = decodePartBody(part, context, decodeState);
   if (rawBody === null) {
     return null;
+  }
+
+  // Gmail usually converts text parts to UTF-8 but leaves the original charset
+  // in the header, so trusting the header turns "I’m" into "Iâ€™m". Non-ASCII
+  // bytes that form valid UTF-8 are practically never another charset.
+  const utf8Text = decodeNonAsciiUtf8(rawBody);
+  if (utf8Text !== null) {
+    return utf8Text;
   }
 
   const contentTypeHeader = getPartHeader(part, "Content-Type") ?? "";
