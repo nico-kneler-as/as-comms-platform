@@ -23,6 +23,30 @@ describe("inbox message formatting", () => {
     expect(sanitizePreviewText(raw)).toBe("Hello team!\nWe\u2019re ready.");
   });
 
+  it("leaves links alone when the text is already decoded", () => {
+    const link =
+      "https://volunteer.example.org/report?trip=44a13bde-072c-4c1e-9d3a-000000000000";
+    expect(sanitizePreviewText(`Report your trip: ${link}`)).toBe(
+      `Report your trip: ${link}`,
+    );
+    expect(sanitizePreviewText(`Hi Maria=2C see ${link}`)).toBe(
+      `Hi Maria, see ${link}`,
+    );
+    const wrapped = "https://example.org/unsubscribe?token=abc=\nBye";
+    expect(decodeQuotedPrintable(wrapped)).toBe(wrapped);
+  });
+
+  it("still decodes links in text that is really quoted-printable", () => {
+    expect(
+      decodeQuotedPrintable("https://example.org/report?trip=3D44a13bde"),
+    ).toBe("https://example.org/report?trip=44a13bde");
+    const firstLine = `See https://example.org/${"a".repeat(51)}=`;
+    expect(firstLine).toHaveLength(76);
+    expect(decodeQuotedPrintable(`${firstLine}\nbcd for details`)).toBe(
+      `See https://example.org/${"a".repeat(51)}bcd for details`,
+    );
+  });
+
   it("parses structured provider previews without flattening paragraphs", () => {
     const preview = parseCommunicationPreview(
       [

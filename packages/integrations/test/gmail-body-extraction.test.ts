@@ -731,6 +731,37 @@ describe("Gmail body extraction", () => {
     expect(result.bodyTextPreview).toContain("Hi there,");
   });
 
+  it.each([
+    ["UTF-8 bytes under a windows-1252 header", "utf8", "windows-1252"],
+    ["UTF-8 bytes under an iso-8859-1 header", "utf8", "iso-8859-1"],
+    ["real latin1 bytes under an iso-8859-1 header", "latin1", "iso-8859-1"],
+  ] as const)("decodes %s", async (_label, encoding, charset) => {
+    const text =
+      encoding === "utf8" ? "I\u2019m away, caf\u00e9" : "Away at the caf\u00e9";
+    const bytes = Buffer.from(text, encoding);
+    const result = await extractGmailBodyPreviewFromPayloadResult({
+      mimeType: "text/plain",
+      headers: [
+        { name: "Content-Type", value: `text/plain; charset="${charset}"` },
+      ],
+      body: { data: encodeBase64Url(bytes), size: bytes.length },
+    });
+
+    expect(result.bodyTextPreview).toBe(text);
+  });
+
+  it("does not decode escapes inside links of an already decoded body", async () => {
+    const text =
+      "My report: https://volunteer.example.org/report?trip=44a13bde-072c";
+    const result = await extractGmailBodyPreviewFromPayloadResult({
+      mimeType: "text/plain",
+      headers: [{ name: "Content-Type", value: "text/plain; charset=utf-8" }],
+      body: { data: encodeBase64Url(Buffer.from(text)), size: text.length },
+    });
+
+    expect(result.bodyTextPreview).toBe(text);
+  });
+
   it("decodes a quoted-printable text/plain body inside a signed envelope", async () => {
     // ProtonMail's typical wire format wraps quoted-printable content in a
     // multipart/signed envelope. mailparser frequently mis-extracts these;

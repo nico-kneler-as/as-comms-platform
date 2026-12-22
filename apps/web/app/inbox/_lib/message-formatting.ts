@@ -108,7 +108,16 @@ function decodeHtmlEntities(value: string): string {
     .replace(/&#x27;/gi, "'");
 }
 
-export function decodeQuotedPrintable(value: string): string {
+/**
+ * Uppercase escapes that only occur in text that really is quoted-printable:
+ * an escaped "=", an escaped UTF-8 multi-byte character, or a soft line break
+ * at the usual 76-column wrap.
+ */
+const QUOTED_PRINTABLE_EVIDENCE_PATTERN =
+  /=3D|=[C-F][0-9A-F]=[89AB][0-9A-F]|^.{70,75}=\r?$/m;
+const URL_PATTERN = /(https?:\/\/[^\s<>"]+)/gi;
+
+function decodeQuotedPrintableEscapes(value: string): string {
   const unfolded = value.replace(/=(?:\r\n|\r|\n)/g, "");
 
   return unfolded.replace(/(?:=[0-9A-F]{2})+/gi, (match) => {
@@ -122,6 +131,24 @@ export function decodeQuotedPrintable(value: string): string {
       return match;
     }
   });
+}
+
+/**
+ * Bodies are usually already decoded, so "=44" inside a link is part of the
+ * link (`/report?trip=44a1…`), not an escape. Unless the text shows it is
+ * still quoted-printable, links are left exactly as written.
+ */
+export function decodeQuotedPrintable(value: string): string {
+  if (QUOTED_PRINTABLE_EVIDENCE_PATTERN.test(value)) {
+    return decodeQuotedPrintableEscapes(value);
+  }
+
+  return value
+    .split(URL_PATTERN)
+    .map((segment, index) =>
+      index % 2 === 1 ? segment : decodeQuotedPrintableEscapes(segment),
+    )
+    .join("");
 }
 
 export function stripMimeScaffolding(value: string): string {
