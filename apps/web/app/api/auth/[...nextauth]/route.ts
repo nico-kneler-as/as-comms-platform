@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { handlers } from "../../../../src/server/auth";
+import { withPublicOrigin } from "../../../../src/server/auth/request-origin";
 import {
   enforceRateLimit,
   getClientIp,
@@ -54,7 +55,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     return limitedResponse;
   }
 
-  return handlers.GET(request);
+  return handlers.GET(withPublicOrigin(request));
 }
 
 export async function POST(request: NextRequest): Promise<Response> {
@@ -63,5 +64,5 @@ export async function POST(request: NextRequest): Promise<Response> {
     return limitedResponse;
   }
 
-  return handlers.POST(request);
+  return handlers.POST(withPublicOrigin(request));
 }
