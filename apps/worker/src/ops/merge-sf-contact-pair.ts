@@ -59,7 +59,7 @@ interface SalesforceContactSummary {
   readonly masterRecordId: string | null;
 }
 
-interface PlatformMutationCounts {
+export interface PlatformMutationCounts {
   readonly canonicalEventLedger: number;
   readonly contactTimelineProjection: number;
   readonly internalNotes: number;
@@ -85,11 +85,11 @@ interface PlatformMutationCounts {
   readonly contactsDeleted: number;
 }
 
-interface PlatformMutationResult {
+export interface PlatformMutationResult {
   readonly counts: PlatformMutationCounts;
 }
 
-interface InboxRefreshResult {
+export interface InboxRefreshResult {
   readonly projectionExistsAfterRefresh: boolean;
   readonly projectionChanged: boolean;
 }
@@ -411,7 +411,7 @@ function buildCollapsedToMasterWhere(masterLocalId: string): string {
   `;
 }
 
-async function performPlatformRepoint(input: {
+export async function performPlatformRepoint(input: {
   readonly db: Stage1Database;
   readonly masterLocalId: string;
   readonly duplicateLocalId: string;
@@ -786,7 +786,7 @@ async function performPlatformRepoint(input: {
   );
 }
 
-async function resolveCollapsedIdentityCases(input: {
+export async function resolveCollapsedIdentityCases(input: {
   readonly db: Stage1Database;
   readonly masterLocalId: string;
   readonly executedAt: string;
@@ -818,7 +818,7 @@ async function resolveCollapsedIdentityCases(input: {
   return resolvedIds.length;
 }
 
-async function countOpenCases(input: {
+export async function countOpenCases(input: {
   readonly db: Stage1Database;
   readonly caseIds: readonly string[];
 }): Promise<number> {
@@ -841,7 +841,7 @@ async function countOpenCases(input: {
   );
 }
 
-async function listCollapsedHeldCaseIds(input: {
+export async function listCollapsedHeldCaseIds(input: {
   readonly db: Stage1Database;
   readonly masterLocalId: string;
 }): Promise<string[]> {
@@ -865,7 +865,7 @@ function serializeProjection(projection: unknown): string {
   return JSON.stringify(projection);
 }
 
-async function refreshMasterInboxState(input: {
+export async function refreshMasterInboxState(input: {
   readonly db: Stage1Database;
   readonly masterLocalId: string;
 }): Promise<InboxRefreshResult> {
