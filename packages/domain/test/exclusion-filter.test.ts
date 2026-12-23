@@ -98,6 +98,7 @@ function buildMember(
 function createFilter(input: {
   run: CampaignRunRecord;
   suppressedEmails?: readonly string[];
+  listSuppressedEmails?: (at: Date) => Promise<ReadonlySet<string>>;
   newsletterSuppressedEmails?: readonly string[];
   optedOutScopes?: ReadonlySet<string>;
   salesforceOptedOutEmails?: ReadonlySet<string>;
@@ -153,7 +154,8 @@ function createFilter(input: {
             Promise.resolve(input.contactOptedOutEmails?.[scopeType] ?? new Set())),
       },
       suppressionList: {
-        isSuppressed: (email) => Promise.resolve(suppressed.has(email)),
+        listSuppressedEmails:
+          input.listSuppressedEmails ?? (() => Promise.resolve(suppressed)),
       },
       newsletterSuppressions: {
         listForExclusion: () => Promise.resolve(newsletterRows),
@@ -994,5 +996,48 @@ describe("createExclusionFilter", () => {
     ).resolves.toMatchObject({
       eligible: [{ newsletterSubscriberId: "subscriber-1" }],
     });
+  });
+
+  it("loads the suppression list once for the whole audience", async () => {
+    const listSuppressedEmails = vi.fn(() =>
+      Promise.resolve(new Set(["Contact-7@example.org"])),
+    );
+    const filter = createFilter({
+      run: buildRun("newsletter"),
+      listSuppressedEmails,
+    });
+    const at = new Date("2026-12-23T12:00:00.000Z");
+
+    const result = await filter.applyExclusions(
+      Array.from({ length: 500 }, (_, index) =>
+        buildMember(`contact-${String(index)}`),
+      ),
+      "run-newsletter",
+      at,
+    );
+
+    expect(listSuppressedEmails).toHaveBeenCalledTimes(1);
+    expect(listSuppressedEmails).toHaveBeenCalledWith(at);
+    expect(result.eligible).toHaveLength(499);
+    expect(result.excluded).toMatchObject([
+      { contactId: "contact-7", reason: "suppressed" },
+    ]);
+  });
+
+  it("applies the suppression list to SMS runs", async () => {
+    const filter = createFilter({
+      run: buildRun("project", { launchType: "sms" }),
+      suppressedEmails: ["contact-1@example.org"],
+    });
+
+    const result = await filter.applyExclusions(
+      [buildMember("contact-1"), buildMember("contact-2")],
+      "run-project",
+      new Date("2026-12-23T12:00:00.000Z"),
+    );
+
+    expect(result.excluded).toMatchObject([
+      { contactId: "contact-1", reason: "suppressed" },
+    ]);
   });
 });

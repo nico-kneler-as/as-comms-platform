@@ -69,7 +69,7 @@ interface ExclusionFilterRepositories {
     ): Promise<ReadonlySet<string>>;
   };
   readonly suppressionList: {
-    isSuppressed(normalizedEmail: string, at: Date): Promise<boolean>;
+    listSuppressedEmails(at: Date): Promise<ReadonlySet<string>>;
   };
   readonly newsletterSuppressions: {
     listForExclusion(): Promise<readonly NewsletterSuppressionRow[]>;
@@ -315,11 +315,16 @@ async function loadEmailSets(
   };
 }
 
-/** Per-member lookups, only the ones the scope needs. */
+/**
+ * Per-member lookups, only the ones the scope needs. Anything every member
+ * needs belongs in a set loaded once: one query per member made the newsletter
+ * count take over two minutes and froze the Exclude step.
+ */
 async function gatherFacts(
   repositories: ExclusionFilterRepositories,
   scope: RecipientExclusionScope,
   sets: EmailSets,
+  suppressedEmails: ReadonlySet<string>,
   member: AudienceMember,
   at: Date,
 ): Promise<RecipientExclusionFacts> {
@@ -327,9 +332,8 @@ async function gatherFacts(
   const contactId = member.contactId;
   const projectId = member.frozenProjectId;
 
-  const [suppressed, contactAllOptOut, projectOptOut, contactNewsletterOptOut] =
+  const [contactAllOptOut, projectOptOut, contactNewsletterOptOut] =
     await Promise.all([
-      repositories.suppressionList.isSuppressed(email, at),
       contactId === null
         ? Promise.resolve(false)
         : repositories.contactConsent.isOptedOut(contactId, { type: "all" }, at),
@@ -350,7 +354,7 @@ async function gatherFacts(
     ]);
 
   return {
-    suppressed,
+    suppressed: suppressedEmails.has(email),
     repeatedBounce: sets.repeatedBounces.has(email),
     salesforceEmailOptOut: sets.salesforceOptedOut.has(email),
     newsletterSuppression: sets.newsletterSuppressionByEmail.get(email) ?? null,
@@ -404,13 +408,13 @@ export function createExclusionFilter(deps: {
       }
 
       const scope = resolveScope(run);
-      const sets = await loadEmailSets(
-        deps.repositories,
-        run,
-        scope,
-        at,
-        loadRepeatedBounces,
-      );
+      // The suppression list applies to SMS too, so it is not an EmailSet.
+      const [sets, suppressedEmails] = await Promise.all([
+        loadEmailSets(deps.repositories, run, scope, at, loadRepeatedBounces),
+        deps.repositories.suppressionList
+          .listSuppressedEmails(at)
+          .then(normalizeSet),
+      ]);
 
       const eligible: AudienceMember[] = [];
       const excluded: ExcludedMember[] = [];
@@ -420,6 +424,7 @@ export function createExclusionFilter(deps: {
           deps.repositories,
           scope,
           sets,
+          suppressedEmails,
           member,
           at,
         );

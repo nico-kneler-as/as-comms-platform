@@ -229,6 +229,16 @@ describe("Stage 5 campaigns repositories", () => {
       new Date("2026-05-15T12:06:00.000Z"),
     );
     const suppressionRows = await campaigns.suppressionList.listAll();
+    expect(
+      await campaigns.suppressionList.listSuppressedEmails(
+        new Date("2026-05-15T12:00:00.000Z"),
+      ),
+    ).toEqual(new Set());
+    expect(
+      await campaigns.suppressionList.listSuppressedEmails(
+        new Date("2026-05-15T12:06:00.000Z"),
+      ),
+    ).toEqual(new Set(["contact-1@example.org"]));
 
     const orgSettingsBefore = await campaigns.orgSettings.read();
     const orgSettingsAfter = await campaigns.orgSettings.update({
