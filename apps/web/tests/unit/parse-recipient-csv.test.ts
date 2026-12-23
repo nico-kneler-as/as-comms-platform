@@ -43,6 +43,18 @@ describe("parseRecipientCsv", () => {
     ]);
   });
 
+  it("reads an Email Address column, and prefers Email when both exist", () => {
+    expect(
+      parseRecipientCsv("Email Address,First Name\nada@example.org,Ada\n")
+        .recipients,
+    ).toEqual([{ email: "ada@example.org", firstName: "Ada", lastName: null }]);
+    expect(
+      parseRecipientCsv(
+        "Email Address,Email\nold@example.org,new@example.org\n",
+      ).recipients.map((recipient) => recipient.email),
+    ).toEqual(["new@example.org"]);
+  });
+
   it("skips invalid emails and empty rows", () => {
     expect(
       parseRecipientCsv(
@@ -127,7 +139,7 @@ describe("parseRecipientCsv", () => {
   it("throws when the email column is missing", () => {
     expect(() =>
       parseRecipientCsv("firstName,lastName\nAlpha,One"),
-    ).toThrow('CSV must include an "email" column.');
+    ).toThrow('CSV must include an "Email" or "Email Address" column.');
   });
 
   it("throws when the file is empty", () => {

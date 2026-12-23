@@ -623,6 +623,8 @@ export function NewCampaignWizard({
   const [earlierBroadcasts, setEarlierBroadcasts] = useState<readonly { readonly id: string; readonly name: string }[]>([]);
   const [exclusionPreview, setExclusionPreview] = useState<{ readonly total: number; readonly excludedByReason: Readonly<Record<string, number>>; readonly consentExcluded: number } | null>(null);
   const [exclusionCsvSummary, setExclusionCsvSummary] = useState<{ readonly acceptedCount: number; readonly invalidSkippedCount: number } | null>(null);
+  const [exclusionCsvUploading, setExclusionCsvUploading] = useState(false);
+  const [exclusionCsvError, setExclusionCsvError] = useState<string | null>(null);
   const [audienceListUploadSummary, setAudienceListUploadSummary] =
     useState<AudienceListUploadSummary | null>(null);
   const [audienceListUploadErrorMessage, setAudienceListUploadErrorMessage] =
@@ -831,8 +833,40 @@ export function NewCampaignWizard({
     setCriteria((current) => mutator(current));
   }
 
-  function updateExclusions(next: typeof exclusions) {
-    updateCriteria((current) => ({ ...current, exclusions: next }));
+  // Merges into the latest criteria: an upload can finish after the user has
+  // also picked an earlier broadcast, and must not undo that choice.
+  function updateExclusions(patch: Partial<typeof exclusions>) {
+    updateCriteria((current) => ({
+      ...current,
+      exclusions: {
+        salesforceListIds: [],
+        useUploadedExclusions: false,
+        previousRuns: [],
+        ...current.exclusions,
+        ...patch,
+      },
+    }));
+  }
+
+  async function handleExclusionCsvUpload(file: File) {
+    setExclusionCsvUploading(true);
+    setExclusionCsvError(null);
+    try {
+      const result = await uploadBroadcastExclusionsCsvAction({
+        runId: draft.runId,
+        csvText: await file.text(),
+      });
+      if (!result.ok) {
+        setExclusionCsvError(result.message);
+        return;
+      }
+      setExclusionCsvSummary(result.data);
+      updateExclusions({ useUploadedExclusions: true });
+    } catch {
+      setExclusionCsvError("The upload did not finish. Please try again.");
+    } finally {
+      setExclusionCsvUploading(false);
+    }
   }
 
   function changeInitialFilter(value: AudienceInitialFilter) {
@@ -1343,9 +1377,12 @@ export function NewCampaignWizard({
                   previousRun={exclusions.previousRuns[0] ?? null}
                   csvSummary={exclusionCsvSummary}
                   preview={exclusionPreview}
-                  onPreviousRunChange={(value) => { updateExclusions({ ...exclusions, previousRuns: value ? [value] : [] }); }}
-                  onCsvChange={(file) => { if (!file) return; void (async () => { const result = await uploadBroadcastExclusionsCsvAction({ runId: draft.runId, csvText: await file.text() }); if (!result.ok) { setToast({ tone: "error", message: result.message }); return; } setExclusionCsvSummary(result.data); updateExclusions({ ...exclusions, useUploadedExclusions: true }); })(); }}
-                  onClearCsv={() => { void (async () => { const result = await clearBroadcastExclusionsAction(draft.runId); if (!result.ok) { setToast({ tone: "error", message: result.message }); return; } setExclusionCsvSummary(null); updateExclusions({ ...exclusions, useUploadedExclusions: false }); })(); }}
+                  onPreviousRunChange={(value) => { updateExclusions({ previousRuns: value ? [value] : [] }); }}
+                  hasSavedCsv={exclusions.useUploadedExclusions}
+                  csvUploading={exclusionCsvUploading}
+                  csvErrorMessage={exclusionCsvError}
+                  onCsvChange={(file) => { if (file) void handleExclusionCsvUpload(file); }}
+                  onClearCsv={() => { void (async () => { const result = await clearBroadcastExclusionsAction(draft.runId); if (!result.ok) { setToast({ tone: "error", message: result.message }); return; } setExclusionCsvSummary(null); setExclusionCsvError(null); updateExclusions({ useUploadedExclusions: false }); })(); }}
                   onBack={() => { setCurrentStep(2); }}
                   onContinue={() => { void continueTo(composeStepIndex); }}
                 />

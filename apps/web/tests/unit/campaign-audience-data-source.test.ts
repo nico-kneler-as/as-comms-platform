@@ -2058,7 +2058,7 @@ describe("campaign audience data source", () => {
 
     expect(result).toMatchObject({
       ok: false,
-      message: 'CSV must include an "email" column.',
+      message: 'CSV must include an "Email" or "Email Address" column.',
     });
   });
 

@@ -2673,14 +2673,18 @@ export async function uploadBroadcastExclusionsCsvAction(input: {
     if (run === null) return errorResult("campaign_not_found", "Broadcast draft not found.");
     await requireCampaignWorkspaceAccess(run);
     const parsed = parseRecipientCsv(input.csvText);
-    const inserted = await upsertBroadcastUploadedExclusions(
+    if (parsed.recipients.length === 0) {
+      return errorResult("campaign_exclusions_empty", "No valid email addresses were found in this file.");
+    }
+    await upsertBroadcastUploadedExclusions(
       input.runId,
       parsed.recipients.map((recipient) => recipient.email),
     );
     return successResult({
-      acceptedCount: inserted,
+      // Counts what the file holds, so uploading it again doesn't read "0 accepted".
+      acceptedCount: parsed.importedCount,
       invalidSkippedCount: parsed.invalidSkippedCount,
-      duplicatesRemovedCount: parsed.duplicatesRemovedCount + parsed.importedCount - inserted,
+      duplicatesRemovedCount: parsed.duplicatesRemovedCount,
     });
   } catch (error) {
     return errorResult("campaign_exclusions_upload_failed", error instanceof Error ? error.message : "Unable to import exclusion CSV.", true);

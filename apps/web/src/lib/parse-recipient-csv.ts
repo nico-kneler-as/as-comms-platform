@@ -118,9 +118,12 @@ export function parseRecipientCsv(input: string): ParsedRecipientCsvResult {
   }
 
   const headers = headerRow.map(normalizeHeader);
-  const emailIndex = headers.findIndex((header) => header === "email");
+  // Mailchimp and Salesforce exports call the column "Email Address".
+  const exactEmailIndex = headers.indexOf("email");
+  const emailIndex =
+    exactEmailIndex >= 0 ? exactEmailIndex : headers.indexOf("emailaddress");
   if (emailIndex < 0) {
-    throw new Error('CSV must include an "email" column.');
+    throw new Error('CSV must include an "Email" or "Email Address" column.');
   }
 
   const firstNameIndex = headers.findIndex(

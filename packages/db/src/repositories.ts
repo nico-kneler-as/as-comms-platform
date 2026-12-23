@@ -573,6 +573,8 @@ export interface Stage5RepositoryBundle {
       eventAt: Date,
     ): Promise<void>;
     isSuppressed(normalizedEmail: string, at: Date): Promise<boolean>;
+    /** Every address suppressed at `at`; use it to check a whole audience. */
+    listSuppressedEmails(at: Date): Promise<ReadonlySet<string>>;
     /** The row that suppresses this address at `at`, or null. */
     findActive(
       email: string,
@@ -9483,6 +9485,15 @@ export function createStage5RepositoryBundle(
           .limit(1);
 
         return row !== undefined;
+      },
+
+      async listSuppressedEmails(at) {
+        const rows = await db
+          .select({ email: suppressionList.normalizedEmail })
+          .from(suppressionList)
+          .where(lte(suppressionList.firstEventAt, at));
+
+        return new Set(rows.map((row) => row.email));
       },
 
       async findActive(email, at) {

@@ -59,6 +59,23 @@ describe("volunteer broadcast exclusions", () => {
     expect(html).toContain("Clear uploaded list");
   });
 
+  it("keeps a failed upload's reason on screen", () => {
+    const html = renderToStaticMarkup(
+      <ExclusionCsvUpload id="x" summary={null} errorMessage="CSV file is empty." onChange={() => undefined} onClear={() => undefined} />,
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("This list was not saved. CSV file is empty.");
+    expect(html).not.toContain("Clear uploaded list");
+  });
+
+  it("says a reopened draft already has a list, and lets it be cleared", () => {
+    const html = renderToStaticMarkup(
+      <ExclusionCsvUpload id="x" summary={null} hasSavedList onChange={() => undefined} onClear={() => undefined} />,
+    );
+    expect(html).toContain("An uploaded list is saved with this draft.");
+    expect(html).toContain("Clear uploaded list");
+  });
+
   it("writes the chosen prior broadcast and audience criterion", () => {
     const writes: ({ readonly runId: string; readonly audience: "recipients" | "openers" | "clickers" } | null)[] = [];
     function Example() {

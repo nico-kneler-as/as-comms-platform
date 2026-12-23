@@ -32,15 +32,23 @@ export function describeSharedExclusionReason(
 export function ExclusionCsvUpload({
   id,
   summary,
+  hasSavedList = false,
+  uploading = false,
+  errorMessage = null,
   onChange,
   onClear,
 }: {
   readonly id: string;
   readonly summary: { readonly acceptedCount: number; readonly invalidSkippedCount: number } | null;
+  /** The draft already skips an uploaded list, e.g. after reopening it. */
+  readonly hasSavedList?: boolean;
+  readonly uploading?: boolean;
+  /** Stays on screen until the next upload; a toast was too easy to miss. */
+  readonly errorMessage?: string | null;
   readonly onChange: (file: File | null) => void;
   readonly onClear: () => void;
 }) {
-  return <div className="rounded-xl border border-slate-200 bg-white p-4"><label htmlFor={id} className="font-semibold text-slate-900">Upload a list of emails to skip</label><Input id={id} className="mt-3" type="file" accept=".csv,text/csv" onChange={(event) => { onChange(event.currentTarget.files?.[0] ?? null); }} />{summary ? <p className="mt-2 text-sm text-slate-600">{summary.acceptedCount} accepted · {summary.invalidSkippedCount} invalid</p> : null}{summary ? <button type="button" onClick={onClear} className="mt-2 text-sm font-medium text-slate-700 underline">Clear uploaded list</button> : null}</div>;
+  return <div className="rounded-xl border border-slate-200 bg-white p-4"><label htmlFor={id} className="font-semibold text-slate-900">Upload a list of emails to skip</label><Input id={id} className="mt-3" type="file" accept=".csv,text/csv" disabled={uploading} onChange={(event) => { onChange(event.currentTarget.files?.[0] ?? null); }} /><p className="mt-2 text-xs text-slate-500">The CSV needs an &quot;Email&quot; or &quot;Email Address&quot; column.</p>{uploading ? <p className="mt-2 text-sm text-slate-600" role="status">Uploading…</p> : null}{errorMessage ? <p className="mt-2 text-sm text-rose-700" role="alert">This list was not saved. {errorMessage}</p> : null}{summary ? <p className="mt-2 text-sm text-slate-600">{summary.acceptedCount} accepted · {summary.invalidSkippedCount} invalid</p> : hasSavedList ? <p className="mt-2 text-sm text-slate-600">An uploaded list is saved with this draft.</p> : null}{(summary !== null || hasSavedList) && !uploading ? <button type="button" onClick={onClear} className="mt-2 text-sm font-medium text-slate-700 underline">Clear uploaded list</button> : null}</div>;
 }
 
 export function PreviousBroadcastExclusion({
